@@ -9,3 +9,6 @@
 # Model packs to build with (-Packs): big, published on their own
 /engine/dist/voices-multi/
 /engine/dist/voices-test/
+/macos/.cache/
+/macos/build/
+/macos/__pycache__/

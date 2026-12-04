@@ -52,6 +52,11 @@ Forever or both) and installs that game's voices, replacing any installed voicep
 To try one voice without installing anything: `engine\tools\Test-Voice.ps1 -Voice orc_male`
 (registers it for your user only and writes WAV files; `-Cleanup` removes it).
 
+## macOS (native WoW)
+
+The native Apple Silicon speech-provider app uses these same models with the Mac WoW
+client. Build, install and test instructions: [macos/README.md](macos/README.md).
+
 ## Linux (Wine, Proton)
 
 WoW run through Wine or Proton speaks with the same voicepack, engine and voices unchanged, installed
