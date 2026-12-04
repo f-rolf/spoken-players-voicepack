@@ -38,6 +38,11 @@ ns.Voices.List = function()
             local normalized = {}
             for key, value in pairs(voice) do normalized[key] = value end
             normalized.name = name
+            -- SAPI uses the addon's speaker code; the Mac provider also pins this
+            -- speaker in its manifest. Both platforms must select the same voice.
+            if normalized.model and private.speakers then
+                normalized.speaker = private.speakers[name] or normalized.speaker
+            end
             found[#found + 1], seen[name] = normalized, true
         end
     end

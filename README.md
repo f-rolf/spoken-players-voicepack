@@ -4,6 +4,14 @@ The Windows speech engine that lets World of Warcraft speak with the Spoken Play
 the installer that sets it up. This is everything needed to build both yourself, sign the engine with
 your own certificate and install that instead of the published setup. How it works: [DOCS.md](DOCS.md).
 
+## Complete offline installers
+
+One installer per platform can include the engine, all 46 current neural character
+voices and addon integration, with no voice download during installation. See
+[packaging/README.md](packaging/README.md) for Mac `.pkg`, Windows `.exe` and Linux
+`.run` builds, usage and validation. The existing download-on-install builders below
+remain available separately.
+
 ## What you need
 
 - Windows 10 or 11, 64-bit, and an administrator account (to sign and install)

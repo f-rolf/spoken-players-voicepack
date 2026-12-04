@@ -18,6 +18,11 @@ def package(destination, manifest):
             raise ValueError(f"Unexpected native voice name: {name}")
         canonical = "Spoken " + name[len("Spoken Players "):]
         lines.append(f"    [{json.dumps(name)}] = {json.dumps(canonical)},")
+    lines.append("}")
+    lines.append("private.speakers = {")
+    for entry in manifest:
+        canonical = "Spoken " + entry["name"][len("Spoken Players "):]
+        lines.append(f"    [{json.dumps(canonical)}] = {int(entry['sourceSpeaker'])},")
     lines.append("}\n")
     (destination / "Library.lua").write_text("\n".join(lines))
     return destination

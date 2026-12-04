@@ -12,3 +12,6 @@
 /macos/.cache/
 /macos/build/
 /macos/__pycache__/
+
+# Python build/test caches
+__pycache__/

@@ -99,7 +99,7 @@ if not baseline then
         check(localized[1].name == "Spoken Orc Male Thrall", "canonical name must omit language suffix")
         check(localized[1].model == 10, "old race presets must stay hidden with language suffixes")
         local id, text = n.Voices.Target(localized[1].voiceID, "For the Horde")
-        check(id == 10 and text == "{sp:0}For the Horde", "normalized voice must route to the native model")
+        check(id == 10 and text == "{sp:4}For the Horde", "normalized voice must route to the native model")
         check(n.Voices.ByName("Spoken Orc Male Thrall" .. suffix) == localized[1],
             "previously saved localized selections must still resolve")
         check(voices[1].name:sub(-#suffix) == suffix, "raw client names must remain intact")
@@ -117,8 +117,18 @@ if not baseline then
         n.Voices.Invalidate()
         local all = n.Voices.List()
         check(#all == #voices and #all == 46, "all 46 localized native voices must be discoverable")
+        local expected = {}
+        local directory = arg[0]:match("^(.*)/") or "."
+        for line in io.lines(directory .. "/approved_speakers.tsv") do
+            local name, speaker = line:match("^(.-)\t(%d+)$")
+            expected[name] = tonumber(speaker)
+        end
         for _, voice in ipairs(all) do
             check(n.Voices.RaceModel(voice), "normalized names must parse as race models")
+            check(expected[voice.name] ~= nil, "voice must match the approved library")
+            local id, text = n.Voices.Target(voice.voiceID, "Ready")
+            check(id == voice.model and text == ("{sp:%d}Ready"):format(expected[voice.name]),
+                "every character must route to its approved speaker: " .. voice.name)
         end
     end
     print("Localized discovery passed for all 46 voices, saved selections and native routing.")
