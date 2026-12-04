@@ -6,6 +6,7 @@ import plistlib
 import shutil
 import subprocess
 from build import APP, run
+from install_addon import install_available
 
 IDENTIFIER = "ee.sahnet.spokenplayers.macos"
 
@@ -47,6 +48,8 @@ def main():
     # macOS can keep the old provider executable alive after a bundle update.
     subprocess.run(["pkill", "-x", "SpokenPlayersSpeech"], check=False)
     run(destination / "Contents/MacOS/voice-tool", "refresh")
+    companion = destination / "Contents/Resources/SpokenPlayersMac"
+    if companion.exists(): install_available(companion)
     print(f"Installed {destination}. Allow up to 30 seconds for voice discovery, then restart WoW.")
 
 

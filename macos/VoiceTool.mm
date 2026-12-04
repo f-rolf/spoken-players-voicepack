@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <mutex>
 #include <cmath>
+#include <chrono>
 
 struct Capture {
     std::mutex mutex;
@@ -11,6 +12,8 @@ struct Capture {
     uint64_t frames = 0;
     double energy = 0;
     bool providerMarker = false;
+    std::chrono::steady_clock::time_point started;
+    double firstAudioMs = -1;
 };
 
 @interface SPCancellationObserver : NSObject <AVSpeechSynthesizerDelegate> {
@@ -91,6 +94,7 @@ int main(int argc, const char **argv) { @autoreleasepool {
         BOOL requireMarker = [chosen.name hasPrefix:@"Spoken Players "];
         NSString *bookmark = [@"SpokenPlayers:" stringByAppendingString:chosen.identifier.pathExtension];
         auto capture = std::make_shared<Capture>();
+        capture->started = std::chrono::steady_clock::now();
         [synthesizer writeUtterance:utterance toBufferCallback:^(AVAudioBuffer *buffer) {
             if (![buffer isKindOfClass:AVAudioPCMBuffer.class]) return;
             AVAudioPCMBuffer *pcm = (AVAudioPCMBuffer *)buffer;
@@ -99,6 +103,8 @@ int main(int argc, const char **argv) { @autoreleasepool {
             if (pcm.floatChannelData) {
                 for (AVAudioFrameCount i = 0; i < pcm.frameLength; ++i) {
                     float sample = pcm.floatChannelData[0][i]; capture->energy += sample*sample;
+                    if (capture->firstAudioMs < 0 && fabs(sample) > 0.00001)
+                        capture->firstAudioMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-capture->started).count();
                 }
             }
             if (cancelTest) { capture->frames += pcm.frameLength; return; }
@@ -121,6 +127,8 @@ int main(int argc, const char **argv) { @autoreleasepool {
         double rms = sqrt(capture->energy/capture->frames);
         if (!std::isfinite(rms) || rms < 0.00001) return Fail(@"System speech produced silent or invalid audio.");
         if (requireMarker && !capture->providerMarker) return Fail(@"The requested provider did not confirm synthesis; macOS may have used a fallback voice.");
+        printf("First audio: %.1f ms; total: %.1f ms.\n", capture->firstAudioMs,
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-capture->started).count());
         printf("System speech passed: %llu frames via AVSpeechSynthesizer, RMS %.5f%s%s.\n", capture->frames, rms,
             requireMarker ? "; requested provider confirmed" : "",
             cancelTest ? "; cancellation and the following utterance passed" : "");

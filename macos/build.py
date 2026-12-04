@@ -10,6 +10,7 @@ import subprocess
 from prepare import CACHE, HERE, REPO, sha256, voice_name
 from apple_profiles import profiles
 from neural_profiles import profiles as neural_profiles
+from addon import package as package_addon
 
 BUILD = Path(os.environ.get("SPOKEN_MAC_BUILD_DIR", HERE / "build")).resolve()
 APP = BUILD / "Spoken Players.app"
@@ -66,6 +67,8 @@ def main():
     for folder in models:
         shutil.copytree(folder, RESOURCES / "voices" / folder.name)
     (RESOURCES / "voices.json").write_text(json.dumps(manifest, indent=2))
+    if args.backend == "neural":
+        package_addon(APP / "Contents/Resources/SpokenPlayersMac", manifest)
     shutil.copy2(REPO / "LICENSE", RESOURCES / "LICENSE")
     shutil.copy2(REPO / "THIRD-PARTY-NOTICES.md", RESOURCES / "THIRD-PARTY-NOTICES.md")
     shutil.copytree(REPO / "licenses", RESOURCES / "licenses")

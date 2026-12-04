@@ -60,6 +60,48 @@ and body type. Change a selection in `neural_profiles.py` to audition another sp
 then rebuild, regenerate previews and reinstall. Speaker names are validated against
 `engine/dist/voices-info/<model>/voice.json`; missing names fail the build.
 
+## Native WoW queue compatibility
+
+The neural build includes `SpokenPlayersMac`, a companion addon installed beside
+SpokenPlayers wherever it is already present under `/Applications/World of Warcraft`.
+It keeps the library to the current curated neural characters, including race/body
+type coverage, and hides Apple novelty voices and older presets in Spoken Players.
+It leaves macOS's system voice library and the upstream addon files untouched.
+
+The native client can reuse utterance ID `0` for every line. The upstream addon
+remembers an utterance ID for a minute; later lines can attach to an old preview
+and wait for their estimated duration plus the timeout margin. The companion maps
+each zero-ID playback lifecycle to a separate private ID. Nonzero IDs retain their
+original handling. It requests the next queued message as soon as playback finishes.
+
+After installation, **fully quit and reopen WoW** so it discovers the new addon.
+To install only the companion with an already installed neural app:
+
+```sh
+python3 macos/install_addon.py
+```
+
+Remove `Interface/AddOns/SpokenPlayersMac` to restore the upstream library and event
+handling. CurseForge can update the original addon independently.
+
+The regression test runs against a separately obtained upstream addon (not bundled
+in this repository). With Lua 5.1 installed, generate the companion through a build,
+then run:
+
+```sh
+lua macos/tests/native_addon.lua /path/to/SpokenPlayers \
+  'macos/build/Spoken Players.app/Contents/Resources/SpokenPlayersMac' baseline
+lua macos/tests/native_addon.lua /path/to/SpokenPlayers \
+  'macos/build/Spoken Players.app/Contents/Resources/SpokenPlayersMac'
+```
+
+The fixed-duration replay reproduces a 5.8-second idle gap before the fix and zero
+addon-imposed wait afterwards. It covers prior previews, chat-only queues, voice
+filtering, late discovery, failures, duplicate starts, skipping, and both event payload
+formats. This is a deterministic replay, not an in-game latency measurement. Voice
+synthesis still adds its own startup time; unchanged Thrall models measured about
+1–1.5 seconds through macOS on the development machine.
+
 ## Verify
 
 ```sh
@@ -72,8 +114,8 @@ macos/build/speech-tests
 ```
 
 `system-test` exercises macOS voice discovery, loading, synthesis and rendering. It
-requires non-silent audio plus a bookmark from the requested provider, so fallback
-speech cannot pass. `system-cancel-test` briefly plays an utterance, cancels it, then
+reports first non-silent audio latency and requires non-silent audio plus a bookmark
+from the requested provider, so fallback speech cannot pass. `system-cancel-test` briefly plays an utterance, cancels it, then
 verifies that the next line generates audio. `synthesize RESOURCES MODEL TEXT WAV`
 tests the selected model directly. `profiles RESOURCES` prints the actual character
 and source-speaker index for every voice.
