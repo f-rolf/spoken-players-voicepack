@@ -2,6 +2,12 @@ local _, private = ...
 local ns = SpokenPlayers
 if not (ns and ns.Voices and ns.Speech and private.names) then return end
 
+-- WoW appends locale labels to native names (for example " [en-US]").
+local function NameWithoutLocale(name)
+    if type(name) ~= "string" then return nil end
+    return (name:gsub("%s+%[[%a][%a%d_%-]*%]%s*$", ""))
+end
+
 -- Match the actual installed voice as well as the addon's virtual name. An old
 -- race preset can expand into character aliases with the same virtual name.
 local originalList, originalInvalidate = ns.Voices.List, ns.Voices.Invalidate
@@ -17,18 +23,30 @@ ns.Voices.List = function()
         local ok, voices = pcall(C_VoiceChat.GetTtsVoices)
         if ok and type(voices) == "table" then
             for _, voice in ipairs(voices) do
-                if private.names[voice.name] then installed[voice.voiceID] = private.names[voice.name] end
+                local name = NameWithoutLocale(voice.name)
+                if voice.voiceID and name and private.names[name] then
+                    installed[voice.voiceID] = private.names[name]
+                end
             end
         end
     end
     local found, seen = {}, {}
     for _, voice in ipairs(originalList()) do
-        if installed[voice.model or voice.voiceID] == voice.name and not seen[voice.name] then
-            found[#found + 1], seen[voice.name] = voice, true
+        local name = installed[voice.model or voice.voiceID]
+        if name and NameWithoutLocale(voice.name) == name and not seen[name] then
+            -- Keep the upstream cache and the client's voice list intact.
+            local normalized = {}
+            for key, value in pairs(voice) do normalized[key] = value end
+            normalized.name = name
+            found[#found + 1], seen[name] = normalized, true
         end
     end
     if #found > 0 then filtered = found end
     return found
+end
+local originalByName = ns.Voices.ByName
+ns.Voices.ByName = function(name)
+    return originalByName(NameWithoutLocale(name))
 end
 ns.Voices.Invalidate()
 

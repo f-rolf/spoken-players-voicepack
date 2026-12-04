@@ -89,6 +89,39 @@ end
 print(string.format('queue_gap_seconds=%.3f preview=false', replay(false)))
 
 if not baseline then
+    -- WoW decorates native voice names with a language tag; use its actual format.
+    for _, suffix in ipairs({ " [en-US]", " [en_GB]", " [en]" }) do
+        local n, _, _, voices = boot()
+        for _, voice in ipairs(voices) do voice.name = voice.name .. suffix end
+        n.Voices.Invalidate()
+        local localized = n.Voices.List()
+        check(#localized == 2, "language suffix must not hide current voices: " .. suffix)
+        check(localized[1].name == "Spoken Orc Male Thrall", "canonical name must omit language suffix")
+        check(localized[1].model == 10, "old race presets must stay hidden with language suffixes")
+        local id, text = n.Voices.Target(localized[1].voiceID, "For the Horde")
+        check(id == 10 and text == "{sp:0}For the Horde", "normalized voice must route to the native model")
+        check(n.Voices.ByName("Spoken Orc Male Thrall" .. suffix) == localized[1],
+            "previously saved localized selections must still resolve")
+        check(voices[1].name:sub(-#suffix) == suffix, "raw client names must remain intact")
+        local modelVoices = n.Voices.AllRaceModels()
+        check(#modelVoices == 2, "normalized characters must remain usable race voices")
+    end
+    do
+        local n, _, _, voices = boot()
+        local private = {}
+        assert(loadfile(companion .. "/Library.lua"))("SpokenPlayersMac", private)
+        wipe(voices)
+        for name in pairs(private.names) do
+            voices[#voices + 1] = { voiceID = 100 + #voices, name = name .. " [en-US]" }
+        end
+        n.Voices.Invalidate()
+        local all = n.Voices.List()
+        check(#all == #voices and #all == 46, "all 46 localized native voices must be discoverable")
+        for _, voice in ipairs(all) do
+            check(n.Voices.RaceModel(voice), "normalized names must parse as race models")
+        end
+    end
+    print("Localized discovery passed for all 46 voices, saved selections and native routing.")
     local ns, requests, clock, raw = boot()
     local library = ns.Voices.List()
     check(#library == 2, "only the latest distinct installed characters may remain")

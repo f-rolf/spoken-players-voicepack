@@ -66,7 +66,9 @@ The neural build includes `SpokenPlayersMac`, a companion addon installed beside
 SpokenPlayers wherever it is already present under `/Applications/World of Warcraft`.
 It keeps the library to the current curated neural characters, including race/body
 type coverage, and hides Apple novelty voices and older presets in Spoken Players.
-It leaves macOS's system voice library and the upstream addon files untouched.
+It leaves macOS's system voice library and the upstream addon files untouched. WoW's
+trailing language labels (such as `[en-US]`) are removed for matching and display;
+previously saved selections with those labels still resolve to the current voices.
 
 The native client can reuse utterance ID `0` for every line. The upstream addon
 remembers an utterance ID for a minute; later lines can attach to an old preview
