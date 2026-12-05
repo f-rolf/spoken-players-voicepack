@@ -1,0 +1,105 @@
+#!/bin/bash
+# Installer supplies the target volume as argument 3. Never alter another volume.
+set -euo pipefail
+volume=${3:-/}
+volume=${volume%/}
+payload="$volume/Library/Application Support/Spoken Players/AddOns"
+console_user=
+console_uid=
+processed_roots=("")
+if [[ -z "$volume" ]]; then
+    console_user=$(/usr/bin/stat -f %Su /dev/console)
+    console_uid=$(/usr/bin/stat -f %u /dev/console)
+fi
+
+install_fresh_addon() {
+    local source=$1 destination=$2 stage parent
+    parent=${destination%/*}
+    stage=$(/usr/bin/mktemp -d "$parent/.SpokenPlayers.install.XXXXXXXX")
+    if ! /usr/bin/ditto "$source" "$stage/${destination##*/}"; then
+        /bin/rm -rf -- "$stage"
+        return 1
+    fi
+    if ! /bin/mv -n "$stage/${destination##*/}" "$parent/"; then
+        /bin/rm -rf -- "$stage"
+        return 1
+    fi
+    /bin/rm -rf -- "$stage"
+}
+
+install_addons() {
+    local game_root=$1 flavor app_found addons main companion marker copied_main seen new_interface new_addons
+    [[ -d "$game_root" ]] || return 0
+    for seen in "${processed_roots[@]}"; do [[ "$seen" != "$game_root" ]] || return 0; done
+    processed_roots+=("$game_root")
+    for flavor in "$game_root"/_*; do
+        [[ -d "$flavor" ]] || continue
+        app_found=
+        for app in "$flavor"/World\ of\ Warcraft*.app; do
+            [[ -d "$app" ]] && app_found=1
+        done
+        [[ -n "$app_found" ]] || continue
+        addons="$flavor/Interface/AddOns"
+        main="$addons/SpokenPlayers"
+        companion="$addons/SpokenPlayersMac"
+        marker="$companion/SpokenPlayersMac.toc"
+        copied_main=
+        if [[ -L "$main" || -L "$companion" ]]; then
+            echo "Refusing to overwrite an addon symlink in $addons" >&2
+            return 1
+        fi
+        if [[ -e "$main" && ! -f "$main/SpokenPlayers.toc" ]]; then
+            echo "Refusing to overwrite an unrecognized SpokenPlayers folder in $addons" >&2
+            return 1
+        fi
+        if [[ -e "$companion" ]] && { [[ ! -f "$marker" ]] || ! /usr/bin/grep -q '^## Title: Spoken Players Mac' "$marker"; }; then
+            echo "Refusing to overwrite an unrecognized companion in $addons" >&2
+            return 1
+        fi
+        new_interface=; new_addons=
+        [[ -d "$flavor/Interface" ]] || new_interface=1
+        [[ -d "$addons" ]] || new_addons=1
+        /bin/mkdir -p "$addons"
+        if [[ $(/usr/bin/id -u) == 0 && -n "$console_uid" && "$console_uid" != 0 ]]; then
+            [[ -z "$new_interface" ]] || /usr/sbin/chown "$console_uid" "$flavor/Interface"
+            [[ -z "$new_addons" ]] || /usr/sbin/chown "$console_uid" "$addons"
+        fi
+        # An existing addon may be newer or managed by CurseForge. Keep it intact.
+        if [[ ! -d "$main" ]]; then
+            install_fresh_addon "$payload/SpokenPlayers" "$main"
+            copied_main=1
+        fi
+        if [[ ! -d "$companion" ]]; then
+            install_fresh_addon "$payload/SpokenPlayersMac" "$companion"
+        else
+            /usr/bin/ditto "$payload/SpokenPlayersMac" "$companion"
+        fi
+        if [[ $(/usr/bin/id -u) == 0 && -n "$console_uid" && "$console_uid" != 0 ]]; then
+            [[ -z "$copied_main" ]] || /usr/sbin/chown -R "$console_uid" "$main"
+            /usr/sbin/chown -R "$console_uid" "$companion"
+        fi
+        echo "Installed bundled voices integration in $addons"
+    done
+}
+
+[[ -f "$payload/SpokenPlayers/SpokenPlayers.toc" && -f "$payload/SpokenPlayersMac/Library.lua" ]] || {
+    echo "The bundled addon payload is incomplete." >&2
+    exit 1
+}
+install_addons "$volume/Applications/World of Warcraft"
+if [[ -z "$volume" && -n "$console_user" && "$console_user" != root && "$console_user" != loginwindow ]]; then
+    console_home=$(/usr/bin/dscl . -read "/Users/$console_user" NFSHomeDirectory | /usr/bin/sed 's/^NFSHomeDirectory: //')
+    install_addons "$console_home/Applications/World of Warcraft"
+    # Spotlight also finds custom game locations on mounted, indexed volumes.
+    while IFS= read -r app; do
+        [[ -d "$app" ]] || continue
+        flavor=${app%/*}
+        install_addons "${flavor%/*}"
+    done < <(/bin/launchctl asuser "$console_uid" /usr/bin/sudo -H -u "$console_user" /usr/bin/mdfind \
+        "kMDItemCFBundleIdentifier == 'com.blizzard.worldofwarcraft*'c" 2>/dev/null || true)
+    /bin/launchctl asuser "$console_uid" /usr/bin/sudo -H -u "$console_user" \
+        /bin/bash '/Library/Application Support/Spoken Players/register-user.sh'
+else
+    echo "Voice registration will run in the user's graphical session at next login."
+fi
+exit 0

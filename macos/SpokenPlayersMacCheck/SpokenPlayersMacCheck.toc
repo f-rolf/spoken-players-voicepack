@@ -1,0 +1,7 @@
+## Interface: 16001, 120105, 120107
+## Title: Spoken Players Mac Check
+## Notes: Checks native macOS voice discovery and playback. Type /spmac.
+## Version: 0.1.0
+## OptionalDeps: SpokenPlayers
+## SavedVariables: SpokenPlayersMacCheckDB
+Check.lua
