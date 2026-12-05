@@ -2,6 +2,7 @@
 /out/
 /installer/build/
 /engine/target/
+/macos/engine/target/
 # The built engine, its certificate (both made by whoever builds and signs) and test output
 /engine/dist/spoken_voice.dll
 /engine/dist/spoken_voice_engine.cer
