@@ -56,7 +56,9 @@ linked in statically, and the C runtime too, so it needs nothing beyond Windows.
   speaker, pitch and volume (silence if muted), found by full name, else by the name alone when only
   one member has it; anyone not in the map speaks with the voice the line was sent to. WoW says a
   text it said before from memory, without the engine, so each map has its own serial. Engines from
-  before December 2026 ignore bookmarks and say such a line in that voice.
+  before December 2026 ignore bookmarks and say such a line in that voice. Under Wine, SapiFix
+  hands the engine these bookmarks as Windows' SAPI does (Wine's own SAPI drops them): SapiFix from
+  December 2026 on.
 
 ### The voices (registry)
 

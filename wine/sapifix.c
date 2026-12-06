@@ -9,7 +9,9 @@
  * Registered as the TreatAs class of SpVoice and of SpStream (DllRegisterServer), this DLL gives:
  *  - a voice that wraps Wine's own SpVoice. Speak turns SAPI XML into SSML that Wine parses into the
  *    same rate, pitch and volume, split at the bookmarks; the events (stream start, bookmarks,
- *    stream end) and every way SAPI notifies of them are its own;
+ *    stream end) and every way SAPI notifies of them are its own. Spoken Players' voices it says
+ *    through their engine itself, with the fragments SAPI gives an engine on Windows, bookmarks
+ *    included (which Wine's voice would drop): the engine gets what it gets there;
  *  - a whole SpStream, whose BindToFile writes (or reads) a WAV file.
  *
  * Wine's registration of sapi.dll (on every Proton update) keeps a TreatAs key, so this stays.
@@ -45,6 +47,56 @@ typedef BOOL WINBOOL;  /* mingw's name for it, as Wine's headers use */
 DEFINE_GUID(CLSID_SapiFixVoice, 0xfe430f78, 0xed03, 0x4645, 0x8f, 0xf9, 0x11, 0xe5, 0x60, 0xbc, 0x9d, 0x08);
 DEFINE_GUID(CLSID_SapiFixStream, 0xf8bb12f6, 0x862e, 0x4f04, 0xab, 0x0c, 0xcb, 0xf7, 0x9a, 0xe5, 0x22, 0xe2);
 DEFINE_GUID(FORMAT_WaveFormatEx, 0xc31adbae, 0x527f, 0x4ff5, 0xa2, 0x30, 0xf6, 0x2b, 0xb6, 0x1f, 0xf7, 0x0c);
+
+/* SAPI's engine interfaces (sapiddk.h), declared here: the Windows SDK's sapiddk.h does not build
+ * as C (C++ in its SPRECORESULTINFOEX). Their layouts and IIDs are SAPI's. */
+DEFINE_GUID(IID_TtsEngine, 0xa74d7c8e, 0x4cc5, 0x4f2f, 0xa6, 0xeb, 0x80, 0x4d, 0xee, 0x18, 0x50, 0x0e);
+DEFINE_GUID(IID_TtsEngineSite, 0x9880499b, 0xcce9, 0x11d2, 0xb5, 0x03, 0x00, 0xc0, 0x4f, 0x79, 0x73, 0x96);
+
+#define ENGINE_CONTINUE 0   /* SPVES_CONTINUE */
+#define ENGINE_ABORT    1   /* SPVES_ABORT */
+
+/* SPVTEXTFRAG: a stretch of a line, as SAPI hands it to an engine. */
+struct text_frag
+{
+    struct text_frag *pNext;
+    SPVSTATE State;
+    LPCWSTR pTextStart;
+    ULONG ulTextLen;
+    ULONG ulTextSrcOffset;
+};
+
+typedef struct engine_site { const struct engine_site_vtbl *lpVtbl; } engine_site;
+
+/* ISpTTSEngineSite (ISpEventSink's two methods first). */
+struct engine_site_vtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(engine_site *This, REFIID iid, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(engine_site *This);
+    ULONG (STDMETHODCALLTYPE *Release)(engine_site *This);
+    HRESULT (STDMETHODCALLTYPE *AddEvents)(engine_site *This, const SPEVENT *events, ULONG count);
+    HRESULT (STDMETHODCALLTYPE *GetEventInterest)(engine_site *This, ULONGLONG *interest);
+    DWORD (STDMETHODCALLTYPE *GetActions)(engine_site *This);
+    HRESULT (STDMETHODCALLTYPE *Write)(engine_site *This, const void *data, ULONG size, ULONG *written);
+    HRESULT (STDMETHODCALLTYPE *GetRate)(engine_site *This, LONG *rate);
+    HRESULT (STDMETHODCALLTYPE *GetVolume)(engine_site *This, USHORT *volume);
+    HRESULT (STDMETHODCALLTYPE *GetSkipInfo)(engine_site *This, DWORD *type, LONG *items);
+    HRESULT (STDMETHODCALLTYPE *CompleteSkip)(engine_site *This, LONG skipped);
+};
+
+typedef struct tts_engine { const struct tts_engine_vtbl *lpVtbl; } tts_engine;
+
+/* ISpTTSEngine. */
+struct tts_engine_vtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(tts_engine *This, REFIID iid, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(tts_engine *This);
+    ULONG (STDMETHODCALLTYPE *Release)(tts_engine *This);
+    HRESULT (STDMETHODCALLTYPE *Speak)(tts_engine *This, DWORD flags, REFGUID format, const WAVEFORMATEX *wfx,
+                                       const struct text_frag *frags, engine_site *site);
+    HRESULT (STDMETHODCALLTYPE *GetOutputFormat)(tts_engine *This, const GUID *target_format,
+                                                 const WAVEFORMATEX *target_wfx, GUID *format, WAVEFORMATEX **wfx);
+};
 
 #define SPERR_UNINITIALIZED       0x80045001
 #define SPERR_ALREADY_INITIALIZED 0x80045002
@@ -261,10 +313,34 @@ struct prosody
 
 static const struct prosody default_prosody = { 0, 0, 100 };
 
-/* Builds the segments of a request. */
+/* What a request says as SAPI hands it to an engine on Windows: runs of text, each with its rate,
+ * pitch and volume, and the bookmarks among them (the Spoken Players voices' engine reads both:
+ * the addon's `spmap:` and `spwho:` are bookmarks). */
+struct piece
+{
+    struct piece *next;
+    BOOL mark;
+    struct buf text;    /* the bookmark's name, or the decoded text */
+    struct prosody prosody;
+};
+
+static void free_pieces(struct piece *piece)
+{
+    while (piece)
+    {
+        struct piece *next = piece->next;
+
+        free(piece->text.text);
+        free(piece);
+        piece = next;
+    }
+}
+
+/* Builds the segments of a request, and its pieces. */
 struct builder
 {
     struct segment *head, **tail;
+    struct piece *pieces, **piece_tail, *last_piece;
     struct buf ssml, plain;
     BOOL ssml_needed, has_text;
     struct prosody stack[64];
@@ -287,6 +363,28 @@ static BOOL add_segment(struct builder *b, enum segment_kind kind, WCHAR *text, 
     segment->ssml = ssml;
     *b->tail = segment;
     b->tail = &segment->next;
+    return TRUE;
+}
+
+/* A bookmark (`mark`) or a run of text, said with `prosody`: text joins the run before it when that
+ * is said alike. */
+static BOOL add_piece(struct builder *b, BOOL mark, const WCHAR *text, size_t len, const struct prosody *prosody)
+{
+    struct piece *piece = b->last_piece;
+
+    if (!mark && piece && !piece->mark && !memcmp(&piece->prosody, prosody, sizeof(*prosody)))
+        return buf_add(&piece->text, text, len);
+    if (!(piece = calloc(1, sizeof(*piece)))) return FALSE;
+    piece->mark = mark;
+    piece->prosody = *prosody;
+    if (!buf_add(&piece->text, text, len))
+    {
+        free(piece);
+        return FALSE;
+    }
+    *b->piece_tail = piece;
+    b->piece_tail = &piece->next;
+    b->last_piece = piece;
     return TRUE;
 }
 
@@ -330,6 +428,7 @@ static BOOL add_text(struct builder *b, const WCHAR *text, size_t len)
 
     if (!len) return TRUE;
     for (i = 0; i < len; i++) if (!iswspace(text[i])) b->has_text = TRUE;
+    if (!add_piece(b, FALSE, text, len, p)) return FALSE;
 
     if (!b->ssml.len)
         buf_str(&b->ssml, L"<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"en-US\">");
@@ -448,13 +547,14 @@ static BOOL tag_is(const WCHAR *name, size_t len, const WCHAR *expected)
 /* SAPI's XML: <bookmark mark/>, <rate speed|absspeed>, <pitch middle|absmiddle>,
  * <volume level>, and the rest (<emph>, <spell>, <silence>, <voice>, <lang>, <context>, <pron>,
  * <partofsp>, <sapi>) as plain containers. */
-static HRESULT parse_sapi(const WCHAR *text, struct segment **out)
+static HRESULT parse_sapi(const WCHAR *text, struct segment **out, struct piece **pieces)
 {
     struct builder b;
     const WCHAR *p = text;
 
     memset(&b, 0, sizeof(b));
     b.tail = &b.head;
+    b.piece_tail = &b.pieces;
     b.stack[0] = default_prosody;
 
     while (*p)
@@ -512,11 +612,15 @@ static HRESULT parse_sapi(const WCHAR *text, struct segment **out)
 
             if (tag_is(name, name_len, L"bookmark"))
             {
-                WCHAR mark[256];
+                /* As long as the tag: the addon's group map runs to hundreds of characters. */
+                WCHAR *mark = malloc((attrs_len + 1) * sizeof(WCHAR));
 
-                if (!get_attr(attrs, attrs_len, L"mark", mark, ARRAY_SIZE(mark))) mark[0] = 0;
+                if (!mark) continue;
+                if (!get_attr(attrs, attrs_len, L"mark", mark, attrs_len + 1)) mark[0] = 0;
                 flush_text(&b);
                 add_segment(&b, SEGMENT_BOOKMARK, strdupW(mark), NULL, FALSE);
+                add_piece(&b, TRUE, mark, wcslen(mark), &b.stack[b.depth]);
+                free(mark);
                 /* Written <bookmark ...></bookmark>, its closing tag must not end the element around it. */
                 if (!empty && b.depth + 1 < (int)ARRAY_SIZE(b.stack))
                 {
@@ -559,6 +663,7 @@ static HRESULT parse_sapi(const WCHAR *text, struct segment **out)
     }
     flush_text(&b);
     *out = b.head;
+    *pieces = b.pieces;
     return S_OK;
 }
 
@@ -604,9 +709,19 @@ struct request
     LONG generation;
     DWORD nlp_flags;
     struct segment *segments;
+    struct piece *pieces;
+    ISpObjectToken *engine;  /* one of Spoken Players' voices, said by its engine itself */
     HANDLE done;        /* a synchronous Speak's, which frees the request */
     HRESULT hr;
 };
+
+static void free_request(struct request *request)
+{
+    free_segments(request->segments);
+    free_pieces(request->pieces);
+    if (request->engine) ISpObjectToken_Release(request->engine);
+    free(request);
+}
 
 struct event_entry
 {
@@ -649,6 +764,8 @@ struct voice
     ULONG sync_timeout;
     SPVPRIORITY priority;
     SPEVENTENUM alert_boundary;
+
+    ISpObjectToken *engine;     /* the voice set, when it is one of Spoken Players' */
 };
 
 static inline struct voice *impl_from_ISpVoice(ISpVoice *iface)
@@ -818,19 +935,273 @@ static void finish_request(struct request *request, HRESULT hr)
 {
     request->hr = hr;
     if (request->done) SetEvent(request->done);
-    else
-    {
-        free_segments(request->segments);
-        free(request);
-    }
+    else free_request(request);
 }
 
-/* Says one request on the worker thread: its text through Wine's voice, its events itself. */
+/* A bookmark reached: its event, and GetStatus's last bookmark. */
+static void bookmark_reached(struct voice *This, struct request *request, const WCHAR *mark)
+{
+    LONG id = wcstol(mark, NULL, 10);
+
+    EnterCriticalSection(&This->cs);
+    free(This->last_bookmark);
+    This->last_bookmark = strdupW(mark);
+    This->last_bookmark_id = id;
+    LeaveCriticalSection(&This->cs);
+    add_event(This, SPEI_TTS_BOOKMARK, request->stream, id, mark);
+}
+
+/* ---- Spoken Players' voices: their engine called as SAPI calls it on Windows ---------------- */
+/*
+ * Wine's voice hands an engine only text: it parses no SAPI XML (so no bookmarks reach the
+ * engine) and only some SSML (<speak>, <p>, <s>, <prosody>). Spoken Players' engine takes the
+ * addon's codes from bookmarks (`spmap:` the group map, `spwho:` who said a line the game hid
+ * from the addon), so for its voices this calls the engine itself: the same fragments Windows'
+ * SAPI gives it (bookmarks, and the text with its rate, pitch and volume), its sound written to
+ * this DLL's stream. Every other voice is Wine's to say, as before.
+ */
+
+/* Whether `token` is one of Spoken Players' voices (the voicepack marks them). */
+static BOOL is_spoken_voice(ISpObjectToken *token)
+{
+    DWORD marked = 0;
+
+    return token && SUCCEEDED(ISpObjectToken_GetDWORD(token, L"SpokenGroupVoice", &marked)) && marked == 1;
+}
+
+/* What the engine writes to and asks of: SAPI's ISpTTSEngineSite. On the stack for one Speak. */
+struct site
+{
+    engine_site iface;
+    struct voice *voice;
+    struct request *request;
+    ISpStream *out;
+};
+
+static inline struct site *impl_from_engine_site(engine_site *iface)
+{
+    return CONTAINING_RECORD(iface, struct site, iface);
+}
+
+static HRESULT WINAPI site_QueryInterface(engine_site *iface, REFIID iid, void **out)
+{
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_ISpEventSink) || IsEqualIID(iid, &IID_TtsEngineSite))
+    {
+        *out = iface;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+/* It lives as long as the Speak it is given to. */
+static ULONG WINAPI site_AddRef(engine_site *iface) { return 2; }
+static ULONG WINAPI site_Release(engine_site *iface) { return 1; }
+
+static HRESULT WINAPI site_AddEvents(engine_site *iface, const SPEVENT *events, ULONG count)
+{
+    return S_OK;  /* the events are this DLL's own (run_engine) */
+}
+
+static HRESULT WINAPI site_GetEventInterest(engine_site *iface, ULONGLONG *interest)
+{
+    if (!interest) return E_POINTER;
+    *interest = 0;
+    return S_OK;
+}
+
+static DWORD WINAPI site_GetActions(engine_site *iface)
+{
+    struct site *This = impl_from_engine_site(iface);
+
+    return This->voice->generation != This->request->generation ? ENGINE_ABORT : ENGINE_CONTINUE;
+}
+
+static HRESULT WINAPI site_Write(engine_site *iface, const void *data, ULONG size, ULONG *written)
+{
+    struct site *This = impl_from_engine_site(iface);
+    ULONG done = 0;
+    HRESULT hr;
+
+    if (This->voice->generation != This->request->generation) return SPERR_STREAM_CLOSED;
+    hr = ISpStream_Write(This->out, data, size, &done);
+    if (written) *written = done;
+    return hr;
+}
+
+static HRESULT WINAPI site_GetRate(engine_site *iface, LONG *rate)
+{
+    return ISpVoice_GetRate(impl_from_engine_site(iface)->voice->inner, rate);
+}
+
+static HRESULT WINAPI site_GetVolume(engine_site *iface, USHORT *volume)
+{
+    return ISpVoice_GetVolume(impl_from_engine_site(iface)->voice->inner, volume);
+}
+
+static HRESULT WINAPI site_GetSkipInfo(engine_site *iface, DWORD *type, LONG *items)
+{
+    if (!type || !items) return E_POINTER;
+    *type = 1;  /* SPVST_SENTENCE */
+    *items = 0;
+    return S_OK;
+}
+
+static HRESULT WINAPI site_CompleteSkip(engine_site *iface, LONG skipped)
+{
+    return S_OK;
+}
+
+static const struct engine_site_vtbl site_vtbl =
+{
+    site_QueryInterface,
+    site_AddRef,
+    site_Release,
+    site_AddEvents,
+    site_GetEventInterest,
+    site_GetActions,
+    site_Write,
+    site_GetRate,
+    site_GetVolume,
+    site_GetSkipInfo,
+    site_CompleteSkip,
+};
+
+static BOOL is_own_stream(IUnknown *unk);
+
+/* The engine of the voice `token`, its token set: what SAPI does as a line starts. */
+static HRESULT create_engine(ISpObjectToken *token, tts_engine **out)
+{
+    ISpObjectWithToken *with_token;
+    WCHAR *text = NULL;
+    CLSID clsid;
+    HRESULT hr;
+
+    *out = NULL;
+    if (FAILED(hr = ISpObjectToken_GetStringValue(token, L"CLSID", &text))) return hr;
+    hr = CLSIDFromString(text, &clsid);
+    CoTaskMemFree(text);
+    if (FAILED(hr)) return hr;
+    if (FAILED(hr = CoCreateInstance(&clsid, NULL, CLSCTX_INPROC_SERVER, &IID_TtsEngine, (void **)out))) return hr;
+    if (SUCCEEDED(hr = (*out)->lpVtbl->QueryInterface(*out, &IID_ISpObjectWithToken, (void **)&with_token)))
+    {
+        hr = ISpObjectWithToken_SetObjectToken(with_token, token);
+        ISpObjectWithToken_Release(with_token);
+    }
+    if (FAILED(hr))
+    {
+        (*out)->lpVtbl->Release(*out);
+        *out = NULL;
+    }
+    return hr;
+}
+
+/* Says a request of one of Spoken Players' voices through its engine. S_FALSE, before anything is
+ * said or raised, when that can't be done (no stream of this DLL's to write to, the engine not
+ * made): then it is Wine's voice's to say. */
+static HRESULT run_engine(struct voice *This, struct request *request)
+{
+    struct site site = { { &site_vtbl }, This, request, NULL };
+    tts_engine *engine = NULL;
+    ISpAudio *audio = NULL;
+    IUnknown *output;
+    GUID file_format, format;
+    WAVEFORMATEX *file_wfx = NULL, *wfx = NULL;
+    struct text_frag *frags = NULL;
+    struct piece *piece;
+    ULONG count = 0, i;
+    HRESULT hr;
+
+    EnterCriticalSection(&This->cs);
+    if ((output = This->output)) IUnknown_AddRef(output);
+    LeaveCriticalSection(&This->cs);
+    if (!output || !is_own_stream(output))
+    {
+        if (output) IUnknown_Release(output);
+        log_line("stream %lu: not into a SapiFix stream: Wine's voice says it", request->stream);
+        return S_FALSE;
+    }
+    IUnknown_QueryInterface(output, &IID_ISpStream, (void **)&site.out);
+    IUnknown_QueryInterface(output, &IID_ISpAudio, (void **)&audio);
+    IUnknown_Release(output);
+    if (!site.out || !audio)
+    {
+        if (site.out) ISpStream_Release(site.out);
+        if (audio) ISpAudio_Release(audio);
+        return S_FALSE;
+    }
+
+    for (piece = request->pieces; piece; piece = piece->next) count++;
+    if (FAILED(hr = create_engine(request->engine, &engine)))
+        log_line("stream %lu: the engine was not made (%#lx): Wine's voice says it", request->stream, hr);
+    else if (FAILED(hr = ISpStream_GetFormat(site.out, &file_format, &file_wfx)) ||
+             FAILED(hr = engine->lpVtbl->GetOutputFormat(engine, &file_format, file_wfx, &format, &wfx)) ||
+             FAILED(hr = ISpAudio_SetFormat(audio, &format, wfx)))
+        log_line("stream %lu: no format agreed with the engine (%#lx): Wine's voice says it", request->stream, hr);
+    else if (count && !(frags = calloc(count, sizeof(*frags))))
+        hr = E_OUTOFMEMORY;
+    if (FAILED(hr))
+    {
+        if (engine) engine->lpVtbl->Release(engine);
+        CoTaskMemFree(file_wfx);
+        CoTaskMemFree(wfx);
+        ISpAudio_Release(audio);
+        ISpStream_Release(site.out);
+        return S_FALSE;
+    }
+
+    /* The fragments as SAPI makes them from the XML. */
+    for (piece = request->pieces, i = 0; piece; piece = piece->next, i++)
+    {
+        struct text_frag *frag = &frags[i];
+
+        frag->pNext = piece->next ? &frags[i + 1] : NULL;
+        frag->State.eAction = piece->mark ? SPVA_Bookmark : SPVA_Speak;
+        frag->State.LangID = 0x409;
+        frag->State.RateAdj = piece->prosody.rate;
+        frag->State.PitchAdj.MiddleAdj = piece->prosody.pitch;
+        frag->State.Volume = piece->prosody.volume;
+        frag->pTextStart = piece->text.text ? piece->text.text : L"";
+        frag->ulTextLen = (ULONG)piece->text.len;
+    }
+
+    /* The engine raises no events: the bookmarks before the first text are reached as it starts,
+     * the rest as it ends. */
+    add_event(This, SPEI_START_INPUT_STREAM, request->stream, 0, NULL);
+    for (piece = request->pieces; piece && piece->mark; piece = piece->next)
+        bookmark_reached(This, request, piece->text.text ? piece->text.text : L"");
+    hr = count ? engine->lpVtbl->Speak(engine, request->nlp_flags, &format, wfx, frags, &site.iface) : S_OK;
+    if (FAILED(hr)) log_line("stream %lu: the engine's Speak failed: %#lx", request->stream, hr);
+    else hr = S_OK;  /* S_FALSE is run_request's "Wine's voice says it" */
+    for (; piece; piece = piece->next)
+        if (piece->mark) bookmark_reached(This, request, piece->text.text ? piece->text.text : L"");
+    add_event(This, SPEI_END_INPUT_STREAM, request->stream, 0, NULL);
+
+    /* Back to the file's own format, for what Wine's voice writes after. */
+    ISpAudio_SetFormat(audio, &file_format, file_wfx);
+    engine->lpVtbl->Release(engine);
+    free(frags);
+    CoTaskMemFree(file_wfx);
+    CoTaskMemFree(wfx);
+    ISpAudio_Release(audio);
+    ISpStream_Release(site.out);
+    return hr;
+}
+
+/* Says one request on the worker thread: one of Spoken Players' voices through its engine, any
+ * other through Wine's voice; the events itself. */
 static void run_request(struct voice *This, struct request *request)
 {
     struct segment *segment;
     char text[256];
     HRESULT hr = S_OK;
+
+    if (request->engine && (hr = run_engine(This, request)) != S_FALSE)
+    {
+        request->hr = hr;
+        return;
+    }
+    hr = S_OK;
 
     add_event(This, SPEI_START_INPUT_STREAM, request->stream, 0, NULL);
 
@@ -840,14 +1211,7 @@ static void run_request(struct voice *This, struct request *request)
 
         if (segment->kind == SEGMENT_BOOKMARK)
         {
-            LONG id = wcstol(segment->text, NULL, 10);
-
-            EnterCriticalSection(&This->cs);
-            free(This->last_bookmark);
-            This->last_bookmark = strdupW(segment->text);
-            This->last_bookmark_id = id;
-            LeaveCriticalSection(&This->cs);
-            add_event(This, SPEI_TTS_BOOKMARK, request->stream, id, segment->text);
+            bookmark_reached(This, request, segment->text);
             continue;
         }
 
@@ -974,6 +1338,7 @@ static void free_voice(struct voice *This)
     for (i = 0; i < This->event_count; i++) free(This->events[i].text);
     free(This->events);
     free(This->last_bookmark);
+    if (This->engine) ISpObjectToken_Release(This->engine);
     if (This->output) IUnknown_Release(This->output);
     if (This->inner) ISpVoice_Release(This->inner);
     DeleteCriticalSection(&This->cs);
@@ -1183,6 +1548,11 @@ static HRESULT WINAPI voice_SetOutput(ISpVoice *iface, IUnknown *unk, WINBOOL al
     /* This DLL's stream keeps its file's format whatever it is told: it converts (see struct stream). */
     hr = ISpVoice_SetOutput(This->inner, unk, own || allow_format_changes);
     log_line("voice %p: SetOutput(%p%s, %d) = %#lx", This, unk, own ? ", a SapiFix stream" : "", allow_format_changes, hr);
+#ifdef SAPIFIX_WINDOWS_TEST
+    /* A test build on Windows, whose SAPI takes no ISpAudio without events of its own: Spoken
+     * Players' voices, which this DLL says through their engine, need only the stream. */
+    if (FAILED(hr) && own) hr = S_OK;
+#endif
     if (SUCCEEDED(hr))
     {
         EnterCriticalSection(&This->cs);
@@ -1225,11 +1595,20 @@ static HRESULT WINAPI voice_SetVoice(ISpVoice *iface, ISpObjectToken *token)
 {
     struct voice *This = impl_from_ISpVoice(iface);
     HRESULT hr = ISpVoice_SetVoice(This->inner, token);
+    BOOL spoken = SUCCEEDED(hr) && is_spoken_voice(token);
     WCHAR *id = NULL;
     char text[200];
 
+    if (SUCCEEDED(hr))
+    {
+        EnterCriticalSection(&This->cs);
+        if (This->engine) ISpObjectToken_Release(This->engine);
+        if ((This->engine = spoken ? token : NULL)) ISpObjectToken_AddRef(token);
+        LeaveCriticalSection(&This->cs);
+    }
     if (token) ISpObjectToken_GetId(token, &id);
-    log_line("voice %p: SetVoice(%s) = %#lx", This, id ? utf8(id, text, sizeof(text), 150) : "default", hr);
+    log_line("voice %p: SetVoice(%s%s) = %#lx", This, id ? utf8(id, text, sizeof(text), 150) : "default",
+             spoken ? ", said by its engine" : "", hr);
     CoTaskMemFree(id);
     return hr;
 }
@@ -1246,6 +1625,7 @@ static HRESULT WINAPI voice_Speak(ISpVoice *iface, const WCHAR *contents, DWORD 
     struct voice *This = impl_from_ISpVoice(iface);
     struct request *request;
     struct segment *segments = NULL;
+    struct piece *pieces = NULL;
     char text[400];
     BOOL xml;
     HRESULT hr;
@@ -1284,6 +1664,11 @@ static HRESULT WINAPI voice_Speak(ISpVoice *iface, const WCHAR *contents, DWORD 
         {
             segments->kind = SEGMENT_TEXT;
             segments->text = strdupW(contents);
+            if ((pieces = calloc(1, sizeof(*pieces))))
+            {
+                pieces->prosody = default_prosody;
+                buf_str(&pieces->text, contents);
+            }
         }
     }
     else if ((flags & SPF_PARSE_MASK) == SPF_PARSE_SSML || ((flags & SPF_PARSE_MASK) != SPF_PARSE_SAPI && is_ssml(contents)))
@@ -1294,16 +1679,22 @@ static HRESULT WINAPI voice_Speak(ISpVoice *iface, const WCHAR *contents, DWORD 
         segments->text = strdupW(contents);
         segments->ssml = TRUE;
     }
-    else if (FAILED(hr = parse_sapi(contents, &segments)))
+    else if (FAILED(hr = parse_sapi(contents, &segments, &pieces)))
         return hr;
 
     if (!(request = calloc(1, sizeof(*request))))
     {
         free_segments(segments);
+        free_pieces(pieces);
         return E_OUTOFMEMORY;
     }
     request->segments = segments;
+    request->pieces = pieces;
     request->nlp_flags = flags & SPF_NLP_MASK;
+    /* The voice as it is now, as SAPI takes it: SSML (no pieces) stays Wine's to parse and say. */
+    EnterCriticalSection(&This->cs);
+    if (pieces && (request->engine = This->engine)) ISpObjectToken_AddRef(request->engine);
+    LeaveCriticalSection(&This->cs);
     if (!(flags & SPF_ASYNC)) request->done = CreateEventW(NULL, TRUE, FALSE, NULL);
 
     EnterCriticalSection(&This->cs);
@@ -1312,11 +1703,11 @@ static HRESULT WINAPI voice_Speak(ISpVoice *iface, const WCHAR *contents, DWORD 
         This->thread = CreateThread(NULL, 0, worker_proc, This, 0, &This->thread_id);
         if (!This->thread)
         {
+            hr = HRESULT_FROM_WIN32(GetLastError());
             LeaveCriticalSection(&This->cs);
             if (request->done) CloseHandle(request->done);
-            free_segments(segments);
-            free(request);
-            return HRESULT_FROM_WIN32(GetLastError());
+            free_request(request);
+            return hr;
         }
     }
     request->stream = ++This->stream_count;
@@ -1335,8 +1726,7 @@ static HRESULT WINAPI voice_Speak(ISpVoice *iface, const WCHAR *contents, DWORD 
     WaitForSingleObject(request->done, INFINITE);
     hr = request->hr;
     CloseHandle(request->done);
-    free_segments(request->segments);
-    free(request);
+    free_request(request);
     return hr;
 }
 

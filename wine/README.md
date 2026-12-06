@@ -85,9 +85,12 @@ Disabled by default as it can cause crashes"). Wine has a SAPI, but not all that
 2. trusts the engine's certificate, which the setup does with `certutil`, a stub in Wine;
 3. trusts SapiFix's certificate (it is signed as the engine is: WoW loads no SAPI engine whose
    signature it does not trust) and installs SapiFix (`sapifix.dll`, in `C:\Program Files\SapiFix`), the *TreatAs* class of SAPI's
-   SpVoice and SpStream, so WoW gets it where it asks for them. Its voice passes the speaking on
+   SpVoice and SpStream, so WoW gets it where it asks for them. Its voice says the Spoken Players
+   voices through their engine itself, as Windows' SAPI does: the SAPI XML read into the same
+   fragments (the text with its rate, pitch and volume, and the bookmarks, where the addon puts
+   who said a line in a boss fight, which Wine's voice would drop). Any other voice it passes on
    to Wine's, the SAPI XML turned into SSML that Wine reads into the same rate, pitch and volume,
-   split at the bookmarks, and raises the events itself; its stream writes the WAV, converting the
+   split at the bookmarks. It raises the events itself; its stream writes the WAV, converting the
    voice's format to the file's. Wine registers its SAPI again on every Proton update; that keeps
    a TreatAs, so SapiFix stays;
 4. sets WoW up, in each of its game folders (`Wow.exe`, `WowT.exe`, `WowB.exe`: retail, its test
@@ -111,6 +114,10 @@ builds `SpokenPlayersVoicepack-Linux.zip` (`SpokenPlayersVoicepack-Wine.exe`, wi
 in it, `install.sh` and this file) into `out\`, its parts in `out\wine\`. It signs
 `sapifix.dll` as the engine is signed, with a certificate made for the build, its private key
 deleted straight after; no administrator, and this PC never trusts it.
+
+On Windows, SapiFix's voice and the engine can be tried in-process (nothing registered): a build
+with `/DSAPIFIX_WINDOWS_TEST` keeps its stream as the output, which Windows' own SAPI refuses (it
+wants events from an ISpAudio), so the Spoken Players voices' lines can be said into a WAV there.
 
 | File | What it is |
 |---|---|
