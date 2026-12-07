@@ -91,6 +91,11 @@ From the Terminal, the same without the window:
     drops the rest of it. Chat text must have its `<` and `&` escaped;
   - a line with no text at all (only a bookmark, as the group map's lines) never reaches the voice:
     it needs some text (any; a group map line is not said).
+  - the macOS client gives every speech event the utterance ID 0 and sends no update event, so the
+    addon (0.22.5, 0.23.0) takes each line for unfinished and waits out its time limit, 7 to 10 s,
+    before the next. Until the addon matches such events to its lines in order, `patch-addon.sh`
+    makes that change to the addon in every game folder (`bash macos/patch-addon.sh`; again after
+    each update of the addon).
 
 ## Building
 
@@ -130,4 +135,5 @@ cargo run --release --example say -- "$HOME/Library/Application Support/Spoken P
 | `Voices/` | the voices' extension: `SpokenVoices.swift`, `Info.plist`, `Voices.entitlements` |
 | `App/` | the app: `Installer.swift` (installing, checking, removing), `main.swift` (its window and options) |
 | `build.sh` | the build |
+| `patch-addon.sh` | the fix for the addon's line timing on macOS (above) |
 | `THIRD-PARTY-NOTICES.md` | what is built into the extension, and its licenses |
