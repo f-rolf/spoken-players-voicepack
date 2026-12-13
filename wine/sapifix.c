@@ -16,8 +16,8 @@
  *
  * Wine's registration of sapi.dll (on every Proton update) keeps a TreatAs key, so this stays.
  * Nothing here is for Windows, whose SAPI does all of it; setup.c installs it, in a Wine prefix only.
- * Log: %LOCALAPPDATA%\SapiFix\sapifix.log (each line's text only while a file named `verbose`
- * sits beside it).
+ * Log: %LOCALAPPDATA%\SapiFix\sapifix.log, written only while a file named `verbose` sits beside
+ * it (as the engine's own log): nothing goes to the disk otherwise.
  */
 
 #define COBJMACROS
@@ -122,23 +122,21 @@ static HINSTANCE instance;
 
 static CRITICAL_SECTION log_cs;
 static WCHAR log_path[MAX_PATH];
-/* The text of every line is logged only while a file named `verbose` sits beside the log, as the
- * engine's own log does: what players whisper stays off the disk otherwise. */
-static BOOL verbose;
+/* The log is written only while a file named `verbose` sits beside it, as the engine's own log:
+ * nothing goes to the disk otherwise (not even the folder, which whoever makes `verbose` makes). */
+static WCHAR switch_path[MAX_PATH];
 
 static void log_init(void)
 {
-    WCHAR dir[MAX_PATH], switch_path[MAX_PATH];
+    WCHAR dir[MAX_PATH];
     DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
 
     if (!len || len >= MAX_PATH - 32) len = GetTempPathW(MAX_PATH, dir);
     if (!len || len >= MAX_PATH - 32) return;
     if (dir[len - 1] == '\\') dir[--len] = 0;
     wcscat(dir, L"\\SapiFix");
-    CreateDirectoryW(dir, NULL);
     swprintf(log_path, MAX_PATH, L"%ls\\sapifix.log", dir);
     swprintf(switch_path, MAX_PATH, L"%ls\\verbose", dir);
-    verbose = GetFileAttributesW(switch_path) != INVALID_FILE_ATTRIBUTES;
 }
 
 static void log_line(const char *format, ...)
@@ -149,7 +147,7 @@ static void log_line(const char *format, ...)
     HANDLE file;
     int len;
 
-    if (!log_path[0]) return;
+    if (!log_path[0] || GetFileAttributesW(switch_path) == INVALID_FILE_ATTRIBUTES) return;
     GetLocalTime(&now);
     len = snprintf(line, sizeof(line), "%04u-%02u-%02u %02u:%02u:%02u.%03u [%lu %lu] ", now.wYear, now.wMonth,
                    now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds,
@@ -200,12 +198,10 @@ static const char *utf8(const WCHAR *text, char *buffer, int size, int max)
     return buffer;
 }
 
-/* A line's text for the log: itself when verbose, else only its length. */
+/* A line's text for the log (written only with `verbose` there). */
 static const char *said(const WCHAR *text, char *buffer, int size, int max)
 {
-    if (!text || verbose) return utf8(text, buffer, size, max);
-    snprintf(buffer, size, "(%u characters; the text with a 'verbose' file beside the log)", (unsigned)wcslen(text));
-    return buffer;
+    return utf8(text, buffer, size, max);
 }
 
 static const char *guid_str(const GUID *guid, char *buffer)

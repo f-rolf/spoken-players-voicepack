@@ -62,9 +62,9 @@ UMU-Proton 10 and Wine 11.20, and in game with WoW Forever on GE-Proton 11.
 - `bash install.sh --test`: says the voices speak, or what went wrong.
 - What the last run printed: `~/.cache/spoken-players-voicepack/install.log` (Wine's output).
 - The logs, in the prefix under `drive_c/users/<you or steamuser>/AppData/Local/`:
-  `SapiFix/setup.log` (the setup), `SapiFix/sapifix.log` (what WoW asks of it; the text of each line too while an empty file
-  named `verbose` is beside it) and
-  `SpokenVoice/engine.log` (the voice engine, only while an empty file named `verbose` is beside it).
+  `SapiFix/setup.log` (the setup), and, each only while an empty file named `verbose` is beside it
+  (nothing goes to the disk otherwise), `SapiFix/sapifix.log` (what WoW asks of it, each line's text
+  included) and `SpokenVoice/engine.log` (the voice engine).
 
 ## What it does
 
