@@ -64,7 +64,7 @@ UMU-Proton 10 and Wine 11.20, and in game with WoW Forever on GE-Proton 11.
 - The logs, in the prefix under `drive_c/users/<you or steamuser>/AppData/Local/`:
   `SapiFix/setup.log` (the setup), `SapiFix/sapifix.log` (what WoW asks of it; the text of each line too while an empty file
   named `verbose` is beside it) and
-  `SpokenVoice/engine.log` (the voice engine).
+  `SpokenVoice/engine.log` (the voice engine, only while an empty file named `verbose` is beside it).
 
 ## What it does
 

@@ -106,11 +106,13 @@ seconds after loading (for trying it out).
 ### Log
 
 `%LOCALAPPDATA%\SpokenVoice\engine.log` (from Windows' known folder; failing that `AppData\LocalLow`,
-`%TEMP%` or `C:\Users\Public`): which program loaded the engine, the models it loaded or unloaded, how
-long that took, the memory then, and anything that went wrong, each line with the time to the
-millisecond, the process and the thread. With a file named `verbose` beside it, every call too, with
-its duration, thread and caller (as module+offset), and every text fragment SAPI handed over. Every
-line also goes to `OutputDebugString`. Over 8 MB, it moves to `engine.old.log`.
+`%TEMP%` or `C:\Users\Public`), written **only while a file named `verbose` sits in that folder** (make
+an empty one to look into something; nothing is logged to the disk otherwise): which program loaded
+the engine, the models it loaded or unloaded, how long that took, the memory then, anything that went
+wrong, every call with its duration, thread and caller (as module+offset), and every text fragment SAPI
+handed over, each line with the time to the millisecond, the process and the thread. Every line also
+goes to `OutputDebugString`, `verbose` or not (nothing on the disk; a debug-output viewer sees it).
+Over 8 MB, it moves to `engine.old.log`.
 
 ## Signing
 

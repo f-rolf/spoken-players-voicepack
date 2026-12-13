@@ -1,13 +1,15 @@
-//! A small log file, %LOCALAPPDATA%\SpokenVoice\engine.log: models loaded and anything that went
-//! wrong, always; every line spoken too while the file `verbose` sits next to it. Each line has the
-//! time to the millisecond, the process, the thread (and its name, where the program gave it one)
-//! and the milliseconds since the engine was loaded. Every line also goes to OutputDebugString, so
-//! a debug-output viewer (Sysinternals DebugView) sees it even where no file can be written.
+//! A log file, %LOCALAPPDATA%\SpokenVoice\engine.log, written only while a file named `verbose`
+//! sits next to it (made by hand, to look into something): then the models loaded and anything that
+//! went wrong, and every call and line spoken too. Without it nothing is written to the disk. Each
+//! line has the time to the millisecond, the process, the thread (and its name, where the program
+//! gave it one) and the milliseconds since the engine was loaded. Every line also goes to
+//! OutputDebugString, which writes nothing to the disk: a debug-output viewer (Sysinternals
+//! DebugView) sees it, `verbose` or not.
 //!
 //! The folder comes from Windows (the user's known folder), not from the environment, which a
-//! program can start another without. A program running at low integrity (sandboxed) may write
-//! only to AppData\LocalLow, so that comes next, then %TEMP%\SpokenVoice, C:\Users\Public\SpokenVoice.
-//! Over 8 MB, the log moves to engine.old.log and starts again.
+//! program can start another without; failing that %LOCALAPPDATA%, AppData\LocalLow, %TEMP%,
+//! C:\Users\Public, each \SpokenVoice. It holds the usage record too (lib.rs). Over 8 MB, the log
+//! moves to engine.old.log and starts again.
 
 use std::fs::{File, OpenOptions, create_dir_all, rename};
 use std::io::Write;
@@ -40,19 +42,10 @@ fn known_folder(id: &GUID) -> Option<PathBuf> {
     }
 }
 
-fn open(folder: PathBuf) -> Option<(PathBuf, File)> {
-    create_dir_all(&folder).ok()?;
-    let path = folder.join("engine.log");
-    if path.metadata().is_ok_and(|m| m.len() > MAX_BYTES) {
-        let _ = rename(&path, folder.join("engine.old.log"));
-    }
-    let file = OpenOptions::new().create(true).append(true).open(&path).ok()?;
-    Some((folder, file))
-}
-
-fn log() -> &'static Option<(PathBuf, Mutex<File>)> {
-    static LOG: OnceLock<Option<(PathBuf, Mutex<File>)>> = OnceLock::new();
-    LOG.get_or_init(|| {
+/// The engine's folder, made if need be: the first of the candidates where that works.
+fn base() -> &'static Option<PathBuf> {
+    static FOLDER: OnceLock<Option<PathBuf>> = OnceLock::new();
+    FOLDER.get_or_init(|| {
         let candidates = [
             known_folder(&FOLDERID_LocalAppData),
             std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
@@ -60,19 +53,32 @@ fn log() -> &'static Option<(PathBuf, Mutex<File>)> {
             std::env::var_os("TEMP").map(PathBuf::from),
             Some(PathBuf::from(r"C:\Users\Public")),
         ];
-        candidates.into_iter().flatten().find_map(|base| open(base.join("SpokenVoice")))
-            .map(|(folder, file)| (folder, Mutex::new(file)))
+        candidates.into_iter().flatten().map(|base| base.join("SpokenVoice"))
+            .find(|folder| create_dir_all(folder).is_ok())
     })
 }
 
-/// The folder the log went to, if any.
-pub fn folder() -> Option<&'static PathBuf> {
-    log().as_ref().map(|(folder, _)| folder)
+/// The log file, opened on the first line written while `verbose` is there (moved aside first
+/// when over MAX_BYTES).
+fn file() -> &'static Option<Mutex<File>> {
+    static FILE: OnceLock<Option<Mutex<File>>> = OnceLock::new();
+    FILE.get_or_init(|| {
+        let path = base().as_ref()?.join("engine.log");
+        if path.metadata().is_ok_and(|m| m.len() > MAX_BYTES) {
+            let _ = rename(&path, path.with_file_name("engine.old.log"));
+        }
+        OpenOptions::new().create(true).append(true).open(&path).ok().map(Mutex::new)
+    })
 }
 
-/// Whether every spoken line is logged.
+/// The engine's folder (the log's, if it is written, and the usage record's), if any.
+pub fn folder() -> Option<&'static PathBuf> {
+    base().as_ref()
+}
+
+/// Whether the log is written (`verbose` is there), every spoken line included.
 pub fn enabled() -> bool {
-    log().as_ref().is_some_and(|(folder, _)| folder.join("verbose").exists())
+    folder().is_some_and(|folder| folder.join("verbose").exists())
 }
 
 /// The calling thread: its ID and, if it has one, its name.
@@ -98,7 +104,10 @@ pub fn write(line: &str) {
         time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds,
         std::process::id(), thread());
     unsafe { OutputDebugStringW(&HSTRING::from(format!("SpokenVoice: {text}\n"))) };
-    if let Some((_, file)) = log() {
+    if !enabled() {
+        return;
+    }
+    if let Some(file) = file() {
         if let Ok(mut file) = file.lock() {
             let _ = writeln!(file, "{text}");
         }
