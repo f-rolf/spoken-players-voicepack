@@ -1,0 +1,7 @@
+## Interface: 16001, 120105, 120107
+## Title: Spoken Players Mac
+## Notes: Current neural voice library and native macOS speech queue compatibility.
+## Version: 0.2.0
+## Dependencies: SpokenPlayers
+Library.lua
+Native.lua

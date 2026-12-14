@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+volume=${3:-/}
+volume=${volume%/}
+app="$volume/Applications/Spoken Players.app"
+if [[ -L "$app" ]]; then
+    echo 'Refusing to replace an application symlink.' >&2
+    exit 1
+fi
+if [[ -e "$app" ]]; then
+    identifier=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null || true)
+    [[ "$identifier" == ee.sahnet.spokenplayers.macos ]] || {
+        echo 'A different application already occupies /Applications/Spoken Players.app.' >&2
+        exit 1
+    }
+fi
+exit 0
