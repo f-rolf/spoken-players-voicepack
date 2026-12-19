@@ -1,0 +1,7 @@
+## Interface: 16001, 120105
+## Title: Spoken |cffd9b36aPlayers|r: macOS fix
+## Notes: Fixes Spoken Players' line timing on the macOS client, where every speech event has the ID 0. Kept apart from the addon, so its updates leave it in place.
+## Dependencies: SpokenPlayers
+## Version: 1
+
+MacFix.lua

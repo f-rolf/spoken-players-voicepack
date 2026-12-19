@@ -1,59 +1,106 @@
 #!/bin/bash
 # Fixes the Spoken Players addon's line timing on the macOS client, in every WoW game folder that
-# has the addon. WoW on macOS gives every speech event the utterance ID 0, so the addon (0.22.5)
-# waits out each line's time limit, 7 to 10 s, before the next. The fix matches ID-0 events to
-# lines in the order they were asked for. The original file is kept as Speech.lua.orig. Running it
-# again does nothing; an update of the addon undoes it (run it again then).
+# has the addon. WoW on macOS gives every speech event the utterance ID 0, so the addon waited out
+# each line's time limit, 7 to 10 s, before the next. The fix is a small addon of its own,
+# SpokenPlayers_MacFix, beside Spoken Players: it gives each ID-0 event an ID of its own before
+# Spoken Players sees it. It changes no file of Spoken Players, so the addon's updates leave it in
+# place. If a game patch marks it out of date, run this again: it takes the addon's game versions.
 #
 #   bash patch-addon.sh ["/Applications/World of Warcraft"]
 set -euo pipefail
 WOW=${1:-"/Applications/World of Warcraft"}
 found=0
-for file in "$WOW"/_*_/Interface/AddOns/SpokenPlayers/Speech.lua; do
-    [ -f "$file" ] || continue
+for toc in "$WOW"/_*_/Interface/AddOns/SpokenPlayers/SpokenPlayers.toc; do
+    [ -f "$toc" ] || continue
     found=1
-    if grep -q "ClaimUnnamed" "$file"; then
-        echo "Already fixed: $file"
-        continue
-    fi
-    cp "$file" "$file.orig"
-    if ! perl -0777 -i -pe '
-        my $n = /\r\n/ ? "\r\n" : "\n";
-        my $ok = 1;
-        $ok &&= s/^(Speech\.byUtterance = \{\}\r?\n)/$1Speech.unnamed = {}    -- macOS: lines started, in order, that no finished event has ended yet$n/m;
-        $ok &&= s/^(    Remove\(Speech\.pending, line\)\r?\n)(    local queue = line\.queue)/$1    Remove(Speech.unnamed, line)$n$2/m;
-        my $block = join($n,
-            "-- The macOS client names no utterance: every event carries ID 0, and no update event comes. Its",
-            "-- speech plays the lines in the order asked for, so a started event belongs to the oldest line",
-            "-- asked for and not started, a finished (or failed) one to the oldest started and not finished.",
-            "local MAC = IsMacClient and IsMacClient()",
-            "",
-            "local function ClaimUnnamed(event)",
-            "    if event == \"VOICE_CHAT_TTS_PLAYBACK_STARTED\" then",
-            "        PruneUnheard(GetTime())",
-            "        local line = table.remove(Speech.pending, 1)",
-            "        if not line then return nil, \"unclaimed\" end",
-            "        table.insert(Speech.unnamed, line)",
-            "        return line, \"unnamed\"",
-            "    elseif event == \"VOICE_CHAT_TTS_PLAYBACK_FINISHED\" or event == \"VOICE_CHAT_TTS_PLAYBACK_FAILED\" then",
-            "        -- One that failed before it started was never moved from the waiting.",
-            "        local line = table.remove(Speech.unnamed, 1) or table.remove(Speech.pending, 1)",
-            "        return line, line and \"unnamed\" or \"unclaimed\"",
-            "    end",
-            "    return nil, \"unnamed\"",
-            "end",
-            "",
-            "local function Claim(id, event)",
-            "    if MAC and id == 0 then return ClaimUnnamed(event) end");
-        $ok &&= s/^local function Claim\(id\)(?=\r?\n)/$block/m;
-        $ok &&= (s/local line, how = Claim\(id\)(?=\r?\n)/local line, how = Claim(id, event)/g) == 4;
-        die "this version of the addon is not the one the fix was made for\n" unless $ok;
-    ' "$file"; then
-        mv "$file.orig" "$file"
-        echo "Not changed: $file" >&2
-        exit 1
-    fi
-    echo "Fixed: $file (the original is Speech.lua.orig)"
+    addons=$(dirname "$(dirname "$toc")")
+    fix="$addons/SpokenPlayers_MacFix"
+    interface=$(grep -m1 '^## Interface:' "$toc" | tr -d '\r' || true)
+    [ -n "$interface" ] || interface="## Interface: 120105"
+    # The in-place change to Speech.lua an earlier version of this script made is undone: this
+    # replaces it.
+    speech="$addons/SpokenPlayers/Speech.lua"
+    if [ -f "$speech.orig" ] && grep -q "ClaimUnnamed" "$speech"; then mv "$speech.orig" "$speech"; fi
+    mkdir -p "$fix"
+    cat > "$fix/SpokenPlayers_MacFix.toc" <<TOC
+$interface
+## Title: Spoken |cffd9b36aPlayers|r: macOS fix
+## Notes: Fixes Spoken Players' line timing on the macOS client, where every speech event has the ID 0. Kept apart from the addon, so its updates leave it in place.
+## Dependencies: SpokenPlayers
+## Version: 1
+
+MacFix.lua
+TOC
+    cat > "$fix/MacFix.lua" <<'LUA'
+-- Fixes Spoken Players' line timing on the macOS client, from outside the addon, so an update of
+-- the addon leaves it in place.
+--
+-- WoW on macOS gives every speech event the utterance ID 0 and sends no update event. Spoken
+-- Players tells its lines apart by that ID, so on macOS every event went to the first line, and
+-- each line after it waited out its time limit (7 to 10 s) before the next could start. The
+-- client plays the lines in the order they were asked for, so here each ID-0 event gets an ID of
+-- its own before the addon sees it: a started event a new one (the addon gives a new ID to the
+-- oldest line waiting), a finished or failed one that of the oldest line started and not over.
+-- Events with a real ID pass unchanged, so this does nothing once the client sends them.
+
+if not (IsMacClient and IsMacClient()) then return end
+local ns = SpokenPlayers
+local Speech = ns and ns.Speech
+if not (Speech and type(Speech.OnEvent) == "function" and Speech.byUtterance) then return end
+
+local original = Speech.OnEvent
+local nextID = -1     -- below every real ID
+local started = {}    -- IDs given to started events, oldest first, whose finish has not come
+
+local function NewID()
+    nextID = nextID - 1
+    return nextID
+end
+
+-- The ID of the oldest line started and not over; lines over another way (timed out, skipped)
+-- are passed over.
+local function OldestStarted()
+    while started[1] do
+        local id = table.remove(started, 1)
+        local line = Speech.byUtterance[id]
+        if line and not line.done then return id end
+    end
+    return nil
+end
+
+-- Where each event carries its ID: STARTED and FINISHED as their only argument (Midnight) or the
+-- second of three or more (before it); FAILED (ID, status); the update (status, ID).
+local function IDIndex(event, count)
+    if event == "VOICE_CHAT_TTS_PLAYBACK_STARTED" or event == "VOICE_CHAT_TTS_PLAYBACK_FINISHED" then
+        return count >= 3 and 2 or 1
+    elseif event == "VOICE_CHAT_TTS_PLAYBACK_FAILED" then
+        return 1
+    elseif event == "VOICE_CHAT_TTS_SPEAK_TEXT_UPDATE" then
+        return 2
+    end
+end
+
+function Speech.OnEvent(event, ...)
+    local count = select("#", ...)
+    local index = IDIndex(event, count)
+    if not index or select(index, ...) ~= 0 then return original(event, ...) end
+    -- An update with no ID says nothing of which line it is about.
+    if event == "VOICE_CHAT_TTS_SPEAK_TEXT_UPDATE" then return end
+    local id
+    if event == "VOICE_CHAT_TTS_PLAYBACK_STARTED" then
+        id = NewID()
+        table.insert(started, id)
+    else
+        -- One that failed before it started takes a new ID: the oldest line waiting.
+        id = OldestStarted() or NewID()
+    end
+    local args = { ... }
+    args[index] = id
+    return original(event, unpack(args, 1, count))
+end
+LUA
+    echo "Installed: $fix"
 done
 [ "$found" = 1 ] || { echo "No Spoken Players addon found in $WOW" >&2; exit 1; }
-echo "Restart WoW (or /reload) for it to take effect."
+echo "Restart WoW (or /reload) for it to take effect. If the addon list shows it, keep"
+echo "\"Spoken Players: macOS fix\" turned on."
