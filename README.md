@@ -92,6 +92,20 @@ It builds `out\SpokenPlayersVoicepack-Linux.zip`, with SapiFix signed by a certi
 build. `SpokenPlayersVoicepack-Wine.exe` in it installs the published setup, from the website, unless
 a `SpokenPlayersVoicepack-Setup.exe` lies beside it.
 
+## macOS
+
+WoW on macOS speaks with macOS' voices, and the voicepack for macOS gives it the race voices as
+macOS voices: the same models, and the engine's speaking ported (`macos/engine`), in a speech
+synthesizer extension inside an app that installs the voices. Needs macOS 13 or newer, Apple
+silicon or Intel.
+
+Unzip `SpokenPlayersVoicepack-Mac.zip`, move Spoken Players Voicepack to Applications, run
+`xattr -dr com.apple.quarantine "/Applications/Spoken Players Voicepack.app"` in the Terminal (it is
+not notarized), open it, choose your game and click Install. Start WoW and type `/sp`.
+
+Build it on a Mac with Xcode's command line tools and Rust: `bash macos/build.sh`. Everything else,
+and what the addon must mind on macOS: [macos/README.md](macos/README.md).
+
 ## License
 
 GPL-3.0-or-later ([LICENSE](LICENSE)), as espeak-ng, which is built into the engine. The other
