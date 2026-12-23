@@ -49,6 +49,11 @@ full address of every file it will download, and shows each one's as it download
 Close WoW and run `out\SpokenPlayersVoicepack-Setup.exe`. It asks which game you play (retail, WoW
 Forever or both) and installs that game's voices, replacing any installed voicepack.
 
+With the [Spoken Players addon](https://www.curseforge.com/wow/addons/spoken-players-chat-tts)
+enabled, type `/spokenplayers say This is a voice test` in WoW. Only you hear the test.
+If it's silent in WoW Forever, check **Options > Audio**. Make sure **Sound**, **Sound Effects**
+and **Dialog** are on, then try the test again. Turning on Dialog can also make NPC voices audible.
+
 To try one voice without installing anything: `engine\tools\Test-Voice.ps1 -Voice orc_male`
 (registers it for your user only and writes WAV files; `-Cleanup` removes it).
 
