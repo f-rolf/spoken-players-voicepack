@@ -65,7 +65,7 @@ done
 echo "Models: $SOURCE, commit $REVISION"
 
 # ---- The engine and the Swift parts, for each architecture ----
-engines=(); voices=(); apps=()
+voices=(); apps=()
 for arch in $ARCHS; do
     case "$arch" in
         arm64) triple=aarch64-apple-darwin ;;

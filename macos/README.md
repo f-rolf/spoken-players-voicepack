@@ -51,8 +51,9 @@ From the Terminal, the same without the window:
 - `--test` (above): says whether macOS lists the voices and they speak, or what went wrong.
 - macOS lists the voices of an app it has registered: open the app again (it registers them again),
   and if they are still missing, restart the Mac.
-- The engine's log: `~/Library/Containers/ee.sahnet.spokenplayers.voicepack.voices/Data/Library/Logs/SpokenVoice/engine.log`
-  (the text of every line too while an empty file named `verbose` is beside it).
+- The engine's log, written only while a file named `verbose` is in its folder, as on Windows (make an
+  empty one to look into something, and delete it after: the log holds the text of every line):
+  `~/Library/Containers/ee.sahnet.spokenplayers.voicepack.voices/Data/Library/Logs/SpokenVoice/engine.log`
 
 ## How it works
 

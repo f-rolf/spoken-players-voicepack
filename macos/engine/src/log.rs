@@ -1,7 +1,7 @@
 //! The engine's log, as on Windows: `engine.log` in the folder the extension names (its sandbox's
-//! `Library/Logs/SpokenVoice`), each line with the local time to the millisecond, the process and
-//! the thread. With a file named `verbose` beside it, every line spoken too. Over 8 MB, it moves to
-//! `engine.old.log`.
+//! `Library/Logs/SpokenVoice`), written only while a file named `verbose` is beside it (made by hand,
+//! to look into something): nothing of it goes to the disk otherwise. Each line has the local time to
+//! the millisecond, the process and the thread. Over 8 MB, it moves to `engine.old.log`.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -15,7 +15,6 @@ const MAX_SIZE: u64 = 8 << 20;
 struct Log {
     folder: PathBuf,
     file: Option<File>,
-    verbose: bool,
 }
 
 static LOG: OnceLock<Mutex<Log>> = OnceLock::new();
@@ -26,14 +25,12 @@ pub fn start() -> Instant {
     *START.get_or_init(Instant::now)
 }
 
-/// Logs to `folder` from now on (the first call decides).
+/// Names the log's folder, where the usage record is kept too, and makes it (the first call decides).
 pub fn open(folder: PathBuf) {
     start();
     LOG.get_or_init(|| {
         let _ = fs::create_dir_all(&folder);
-        let verbose = folder.join("verbose").exists();
-        let file = open_file(&folder);
-        Mutex::new(Log { folder, file, verbose })
+        Mutex::new(Log { folder, file: None })
     });
 }
 
@@ -46,12 +43,15 @@ pub fn folder() -> Option<PathBuf> {
     LOG.get().and_then(|log| log.lock().ok().map(|log| log.folder.clone()))
 }
 
-/// Whether every line spoken is logged too (a file named `verbose` in the log's folder).
+/// Whether the log is written (a file named `verbose` in its folder), every line spoken included.
 pub fn enabled() -> bool {
-    LOG.get().and_then(|log| log.lock().ok().map(|log| log.verbose)).unwrap_or(false)
+    folder().is_some_and(|folder| folder.join("verbose").exists())
 }
 
 pub fn write(text: &str) {
+    if !enabled() {
+        return;
+    }
     let Some(log) = LOG.get() else { return };
     let Ok(mut log) = log.lock() else { return };
     let line = format!("{} [{}:{:?}] +{}ms {}\n", local_time(), std::process::id(),
