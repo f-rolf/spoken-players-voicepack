@@ -295,7 +295,7 @@ final class Installer: @unchecked Sendable {
         // `sptest`: a check, which the engine neither counts as a line heard nor loads ahead for.
         let peak = try await Speaker.peak(of: "{sp:1}<bookmark mark=\"sptest\"/><pitch middle=\"2\">Lok'tar! Well met, friend.</pitch>", voice: voice)
         guard peak > 0.01 else {
-            throw Failure.message("\(voice.name) said nothing. See the log in ~/Library/Containers/\(Installer.extensionID)/Data/Library/Logs/SpokenVoice/engine.log.")
+            throw Failure.message("\(voice.name) said nothing. For a log, make an empty file named verbose in ~/Library/Containers/\(Installer.extensionID)/Data/Library/Logs/SpokenVoice, check again (--test) and see engine.log beside it.")
         }
         return "macOS lists \(listed.count) Spoken Players voices, and \(voice.name) speaks."
     }
@@ -376,9 +376,17 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
 }
 
 /// Says a line into memory with AVSpeechSynthesizer, as an app would, and measures it.
-final class Speaker: NSObject, @unchecked Sendable {
+final class Speaker: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+    // macOS 27 ends a line with didFinish only, without the empty buffer earlier versions send.
+    private var finished: (() -> Void)?
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.finished?() }
+    }
+
     static func peak(of text: String, voice: AVSpeechSynthesisVoice) async throws -> Float {
         let synthesizer = AVSpeechSynthesizer()
+        let watcher = Speaker()
+        synthesizer.delegate = watcher
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
         return try await withCheckedThrowingContinuation { continuation in
@@ -392,6 +400,10 @@ final class Speaker: NSObject, @unchecked Sendable {
                 guard !done else { return }
                 done = true
                 continuation.resume(with: result)
+            }
+            watcher.finished = {
+                _ = watcher  // kept alive until the line is done (the delegate is weak)
+                finish(frames > 0 ? .success(peak) : .failure(Failure.message("\(voice.name) gave no audio.")))
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
                 finish(.failure(Failure.message("\(voice.name) did not finish a line within a minute.")))
