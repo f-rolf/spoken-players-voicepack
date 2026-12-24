@@ -76,7 +76,7 @@ From the Terminal, the same without the window:
   extension keeps a record of which models spoke (`usage.txt` beside its log), and 20 s after a
   process's first line loads the most used ones, one at a time, while no line is spoken (a model
   takes 1 to 3 s to load). A file `Preload` holding 0 in the voices' folder turns that off.
-- **What WoW hands over.** WoW says the addon's text as a plain string. macOS reads any tags in it
+- **What WoW hands over.** WoW says the addon's text as a plain string. macOS (up to 26) reads any tags in it
   itself and hands the extension SSML, the addon's SAPI tags renamed but with their attributes:
   `{sp:3}<pitch middle="2">Hi</pitch>` at WoW's rate and volume arrives as
   `<speak><lang xml:lang="en-US"><prosody rate="160%" volume="-6dB">{sp:3}<unknown middle="2">Hi</unknown></prosody></lang></speak>`.
@@ -85,12 +85,18 @@ From the Terminal, the same without the window:
   bookmark; the prosody's rate as the SAPI rate WoW was given (`SpeakText`'s -10 to 10, which arrives as 0% to
   400%, 1 as 130%), so speech is as fast as on Windows,
   its volume as a gain.
-- **Two things the addon must mind on macOS** (unlike SAPI):
+- **macOS 27 reads no tags in a plain string.** The same line arrives with its tags escaped, as text to
+  be read out: `<speak>{sp:3}&lt;pitch middle=&quot;2&quot;&gt;Hi&lt;/pitch&gt;</speak>`. The engine makes
+  them tags again, but only those the line starts with, before its first word, and only the addon's
+  own (`pitch`, `rate`, `volume`, `bookmark`, each with nothing but its own attributes) with their end
+  tags at the line's end. What comes after the first word is chat, and stays text.
+- **What the addon must mind on macOS** (unlike SAPI):
   - a line must be well formed: an unclosed or mismatched tag, or an attribute without quotes, makes
     macOS cancel the line and leaves that WoW session's text to speech silent; a lone `<` in a line
-    drops the rest of it. Chat text must have its `<` and `&` escaped;
+    drops the rest of it (macOS 26). Chat text must have its `<` and `&` escaped or taken out, as the
+    addon does (0.24.1: `Text.Unmarked`);
   - a line with no text at all (only a bookmark, as the group map's lines) never reaches the voice:
-    it needs some text (any; a group map line is not said).
+    it needs some text (any; a group map line is not said), which the addon gives it (0.24.1: a full stop);
   - the macOS client gives every speech event the utterance ID 0 and sends no update event, so the
     addon (0.22.5 to 0.24.1) takes each line for unfinished and waits out its time limit, 7 to
     10 s, before the next. Until the addon matches such events to its lines in order, the small

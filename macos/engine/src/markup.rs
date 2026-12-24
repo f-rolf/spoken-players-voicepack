@@ -11,9 +11,12 @@
 //! </prosody></lang></speak>
 //! ```
 //!
+//! That is macOS 26. macOS 27 reads no tags in a plain string: the same line's arrive escaped, as text
+//! (`{sp:3}&lt;pitch middle=&quot;2&quot;&gt;Hello`), and are made tags again first (`restore_tags`).
+//!
 //! So a tag is read by its attributes, whatever its name: `speed`/`absspeed` is SAPI's rate,
 //! `middle`/`absmiddle` its pitch, `level` its volume, `msec` a silence, `mark` a bookmark. Text
-//! that was escaped (`&lt;pitch&gt;`) stays text, as with SAPI: a player's chat never becomes tags.
+//! that was escaped (`&lt;pitch&gt;`) stays text otherwise, as with SAPI: a player's chat never becomes tags.
 //! What comes out is what SAPI hands the Windows engine: runs of text that share their rate, pitch
 //! and volume, silences and bookmarks.
 
@@ -55,8 +58,70 @@ const MAX_DEPTH: usize = 64;
 /// The parts of a line, from the SSML macOS hands over.
 pub fn parse(ssml: &str) -> Vec<Part> {
     let mut parser = Parser { stack: vec![Level::default()], parts: Vec::new() };
-    parser.read(ssml);
+    parser.read(&restore_tags(ssml));
     parser.parts
+}
+
+/// macOS 27 no longer reads tags in a plain string: the addon's arrive escaped, as text to be read
+/// out (`<speak>{sp:3}&lt;pitch middle=&quot;1&quot;&gt;Hi&lt;/pitch&gt;</speak>`). Those the line starts
+/// with, before any word, are made tags again, and their end tags at the line's end; only the addon's
+/// own (a known name with its known attributes). Anything after the first word stays text: chat.
+fn restore_tags(ssml: &str) -> String {
+    // macOS' own tags around the text: <speak>, <lang>, <prosody>, and their end tags.
+    let mut start = 0;
+    while ssml[start..].trim_start().starts_with('<') {
+        let Some(end) = ssml[start..].find('>') else { return ssml.to_string() };
+        start += end + 1;
+    }
+    let mut end = ssml.len();
+    while ssml[start..end].trim_end().ends_with('>') {
+        let Some(open) = ssml[start..end].rfind("</") else { break };
+        end = start + open;
+    }
+    let mut lead = String::new();
+    let mut body = &ssml[start..end];
+    let mut opened: Vec<String> = Vec::new();
+    loop {
+        let trimmed = body.trim_start();
+        if let Some(code) = trimmed.strip_prefix("{sp:")
+            && let Some(close) = code.find('}')
+            && code[..close].bytes().all(|b| b.is_ascii_digit()) {
+                lead.push_str(&trimmed[..close + 5]);
+                body = &code[close + 1..];
+                continue;
+            }
+        let Some(rest) = trimmed.strip_prefix("&lt;") else { break };
+        let Some(close) = rest.find("&gt;") else { break };
+        let inner = decode(&rest[..close]);
+        let Some(tag) = Tag::read(&inner).filter(|tag| !tag.closing && addons_own(tag)) else { break };
+        lead.push_str(&format!("<{inner}>"));
+        if !tag.empty {
+            opened.push(tag.name);
+        }
+        body = &rest[close + 4..];
+    }
+    if lead.is_empty() {
+        return ssml.to_string();
+    }
+    let mut tail = String::new();
+    for name in &opened {
+        let Some(before) = body.trim_end().strip_suffix(&format!("&lt;/{name}&gt;")) else { break };
+        body = before;
+        tail.insert_str(0, &format!("</{name}>"));
+    }
+    format!("{}{lead}{body}{tail}{}", &ssml[..start], &ssml[end..])
+}
+
+/// Whether a tag is one the addon writes: its name, with nothing but its own attributes.
+fn addons_own(tag: &Tag) -> bool {
+    let keys: &[&str] = match tag.name.as_str() {
+        "pitch" => &["middle", "absmiddle"],
+        "rate" => &["speed", "absspeed"],
+        "volume" => &["level"],
+        "bookmark" => &["mark"],
+        _ => return false,
+    };
+    !tag.attributes.is_empty() && tag.attributes.iter().all(|(key, _)| keys.contains(&key.as_str()))
 }
 
 struct Parser {
@@ -194,7 +259,7 @@ fn sapi_adjust(current: i32, abs: Option<&str>, relative: Option<&str>) -> Optio
     if abs.is_none() && relative.is_none() {
         return None;
     }
-    let value = abs.map_or(current as f32, |a| a) + relative.unwrap_or(0.0);
+    let value = abs.unwrap_or(current as f32) + relative.unwrap_or(0.0);
     Some((value.round() as i32).clamp(-10, 10))
 }
 
@@ -430,6 +495,23 @@ mod tests {
         assert_eq!(parts[3], say("world", inner));
         if let Part::Say(run) = &parts[0] {
             assert!((run.level.gain - 0.5).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn macos_27_escaped_tags_of_the_addon() {
+        let level = Level { pitch: 1, rate: -2, gain: 0.0, ..Level::default() };
+        assert_eq!(parse(r#"<speak><prosody volume="-infdB">{sp:3}&lt;pitch middle=&quot;1&quot;&gt;&lt;rate speed=&quot;-2&quot;&gt;Stack now!&lt;/rate&gt;&lt;/pitch&gt;</prosody></speak>"#),
+            vec![say("{sp:3}", Level { gain: 0.0, ..Level::default() }), say("Stack now!", level)]);
+        assert_eq!(parse("<speak>&lt;bookmark mark=&quot;spwho:Bob-Realm&quot;/&gt;Hi there</speak>"),
+            vec![Part::Mark("spwho:Bob-Realm".into()), say("Hi there", Level::default())]);
+        // Chat after the first word stays chat, and so does what only looks like a tag.
+        assert_eq!(parse("<speak>{sp:1}Hi &lt;pitch middle=&quot;9&quot;&gt; 5 &lt; 6</speak>"),
+            vec![say(r#"{sp:1}Hi <pitch middle="9"> 5 < 6"#, Level::default())]);
+        assert_eq!(parse("<speak>&lt;silence msec=&quot;60000&quot;/&gt;é</speak>"),
+            vec![say(r#"<silence msec="60000"/>é"#, Level::default())]);
+        for odd in ["", "<speak>", "<speak></speak>", "&lt;", "<speak>&lt;pitch", "<speak>{sp:</speak>", "</a>", "<", ">"] {
+            parse(odd);
         }
     }
 
