@@ -1,0 +1,13 @@
+[package]
+name = "spoken_voice_mac"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+# The engine for macOS: a static library the voices' speech synthesizer extension links (macos/Voices),
+# with sherpa-onnx, ONNX Runtime and espeak-ng linked in statically, as in the Windows engine.
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+sherpa-onnx = { version = "1.13.8", default-features = false, features = ["static"] }

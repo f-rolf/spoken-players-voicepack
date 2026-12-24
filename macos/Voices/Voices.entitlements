@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- macOS loads only sandboxed speech synthesizer extensions. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<!-- The voices, which the app installs in ~/Library/Application Support/Spoken Players Voicepack. -->
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+	<array>
+		<string>/Library/Application Support/Spoken Players Voicepack/</string>
+	</array>
+</dict>
+</plist>
