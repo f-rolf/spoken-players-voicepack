@@ -8,4 +8,5 @@
 /engine/tools/test_*.wav
 # Model packs to build with (-Packs): big, published on their own
 /engine/dist/voices-multi/
+/engine/dist/voices-es/
 /engine/dist/voices-test/

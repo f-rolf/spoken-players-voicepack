@@ -1,0 +1,27 @@
+# Words that say nothing about a chat line's language: gaming and chat shorthand that players of
+# every language type (Spanish players write "lfm tank", "inv pls", "gg" just as English ones do),
+# English class and role names used as jargon, dungeon and raid acronyms, and single letters.
+# One or more per line, lower case; "#" starts a comment. train.py makes lines without a language
+# from them (and puts them into other lines), so that the network learns shorthand alone is no
+# language; the engine itself never reads this list.
+
+# Chat
+gg ggs gj gl glhf hf wp ez afk brb bbl lol lool lul lmao lmfao rofl xd xdd ok okay oki okey kk k
+pls plz plis ty tyvm thx thnx np yw gz grats gratz grz congratz congrats omg wtf irl bro bruh noob nub
+newb n00b
+# Grouping, trading, guild
+lf lfg lfm lft lf1m lf2m lf3m wts wtb wtt inv invite guild party raid raids dungeon dungeons instance
+run runs summon summ port portal hs hearth mount dkp mt ot rl ml gm gms ui addon addons pug pugs
+# Roles, fighting
+dps tank tanks tanking heal heals healer healers healing buff buffs debuff debuffs pull pulls pulling
+boss bosses mob mobs add adds trash loot looted need greed pass roll ress rez res brez bres aoe cc dot
+dots hot hots oom mana aggro threat wipe wiped kite kiting sheep sap stun taunt kick focus skull
+pvp pve bg bgs gank ganked ganking duel xp exp lvl lvls ilvl quest quests questing hc nm
+# Class names and nicknames as jargon (Spanish players say "mago", "brujo", "druida": those count)
+warrior warr paladin pally pala hunter hunt rogue priest shaman shammy sham mage warlock lock druid
+dudu
+# Dungeons and raids
+vc dm wc bfd sfk rfk rfc rfd sm ulda zf mara st brd lbrs ubrs strat scholo dme ziggs zg mc ony bwl aq
+naxx kara ssc tk bt hyjal swp
+# Currency and single letters
+g s c a b e f h j l m n o p r t u v w x y z

@@ -13,9 +13,11 @@
  *  4. A voice check: a line said the way WoW says it (a bookmarked line, into a WAV, followed by its
  *     events), silently: the file is checked, never played, and deleted.
  *
- * SpokenPlayersVoicepack-Wine.exe [/quiet] [/game=forever|retail|all] [/novoicepack] [/test] [/uninstall]
+ * SpokenPlayersVoicepack-Wine.exe [/quiet] [/game=forever|retail|all] [/spanish|/nospanish] [/novoicepack]
+ *                                 [/test] [/uninstall]
  * /quiet: no windows, the voicepack's setup silent too (the game given, else the one chosen last
- * time); what happens on stdout; exit code 0 when all of it worked.
+ * time); what happens on stdout; exit code 0 when all of it worked. /spanish, /nospanish: the
+ * Spanish voices too, or not (else as last time; the setup's own page asks without /quiet).
  * Log: %LOCALAPPDATA%\SapiFix\setup.log (and voicepack-setup.log, the voicepack setup's own).
  */
 
@@ -188,16 +190,34 @@ static BOOL read_setting(const WCHAR *name, WCHAR *value, DWORD size)
     return !RegGetValueW(HKEY_LOCAL_MACHINE, SETTINGS, name, RRF_RT_REG_SZ, NULL, value, &bytes);
 }
 
+/* Whether the Spanish voices go in too (`spanish`: 1 yes, 0 no), written where the setup takes last
+ * time's choice from (HKLM\SOFTWARE\Spoken Players: Spanish), for its page to show it and a silent
+ * setup to do it. -1: as last time. */
+static void choose_spanish(int spanish)
+{
+    HKEY key;
+    DWORD value = spanish == 1;
+
+    if (spanish < 0) return;
+    if (!RegCreateKeyExW(HKEY_LOCAL_MACHINE, SETTINGS, 0, NULL, 0, KEY_WRITE | KEY_WOW64_64KEY, NULL, &key, NULL))
+    {
+        RegSetValueExW(key, L"Spanish", 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+        RegCloseKey(key);
+    }
+}
+
 /* Runs the setup and waits for it: its own wizard, or with /quiet silent for the game. A silent
  * setup takes the game chosen last time (HKLM\SOFTWARE\Spoken Players: Game) and installs its races,
- * so the game given is written there first; with none there it stops at its game page. */
-static DWORD run_setup(const WCHAR *setup, const WCHAR *game)
+ * so the game given is written there first; with none there it stops at its game page. The Spanish
+ * voices likewise (`spanish`, choose_spanish). */
+static DWORD run_setup(const WCHAR *setup, const WCHAR *game, int spanish)
 {
     WCHAR command[4096], setup_log[MAX_PATH], previous[32];
     STARTUPINFOW startup = { sizeof(startup) };
     PROCESS_INFORMATION process;
     DWORD code = 1;
 
+    choose_spanish(spanish);
     if (!quiet)
         swprintf(command, ARRAY_SIZE(command), L"\"%ls\"", setup);
     else
@@ -872,6 +892,7 @@ int wmain(int argc, WCHAR **argv)
 {
     const WCHAR *game = NULL;
     BOOL voicepack = TRUE, only_test = FALSE, uninstall = FALSE;
+    int spanish = -1;
     WCHAR setup[MAX_PATH], dir[MAX_PATH], voice[256], wow[MAX_PATH];
     const char *version = wine_version();
     DWORD code;
@@ -881,12 +902,14 @@ int wmain(int argc, WCHAR **argv)
     {
         if (!_wcsicmp(argv[i], L"/quiet")) quiet = TRUE;
         else if (!_wcsnicmp(argv[i], L"/game=", 6)) game = argv[i] + 6;
+        else if (!_wcsicmp(argv[i], L"/spanish")) spanish = 1;
+        else if (!_wcsicmp(argv[i], L"/nospanish")) spanish = 0;
         else if (!_wcsicmp(argv[i], L"/novoicepack")) voicepack = FALSE;
         else if (!_wcsicmp(argv[i], L"/test")) only_test = TRUE;
         else if (!_wcsicmp(argv[i], L"/uninstall")) uninstall = TRUE;
         else
         {
-            wprintf(L"usage: %ls [/quiet] [/game=forever|retail|all] [/novoicepack] [/test] [/uninstall]\n", argv[0]);
+            wprintf(L"usage: %ls [/quiet] [/game=forever|retail|all] [/spanish|/nospanish] [/novoicepack] [/test] [/uninstall]\n", argv[0]);
             return 2;
         }
     }
@@ -942,7 +965,7 @@ int wmain(int argc, WCHAR **argv)
                 SITE L", put it beside this file, and run this again.", SETUP_NAME);
             return 1;
         }
-        if ((code = run_setup(setup, game)))
+        if ((code = run_setup(setup, game, spanish)))
         {
             if (!find_voicepack(dir, ARRAY_SIZE(dir), voice, ARRAY_SIZE(voice)))
             {

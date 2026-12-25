@@ -1,0 +1,18 @@
+# Names in WoW chat: places, characters, bosses, as players of every language write them. They say
+# nothing of a line's language; train.py puts them into lines with none, and into other lines.
+Ragnaros Onyxia Nefarian Hakkar Kazzak Azuregos Vaelastrasz Razorgore Chromaggus Majordomo Golemagg
+Garr Lucifron Magmadar Gehennas Shazzrah Sulfuron Baron Geddon VanCleef Mutanus Arugal Herod Mograine
+Whitemane Archaedas Thaurissan Rend Drakkisath Gandling Rivendare Baron Ramstein Balnazzar Viscidus
+Ouro Cthun Kelthuzad Thaddius Sapphiron Loatheb Patchwerk Gluth Jaina Thrall Varian Anduin Sylvanas
+Tyrande Malfurion Magni Muradin Cairne Vol'jin Rexxar Saurfang Garrosh Illidan Arthas Uther Tirion
+Leeroy Jenkins Chen Brann Khadgar Medivh Ysera Alexstrasza Nozdormu Deathwing Kael'thas Gelbin
+Stormwind Orgrimmar Ironforge Undercity Darnassus Thunder Bluff Silvermoon Exodar Goldshire Westfall
+Duskwood Redridge Elwynn Stranglethorn Booty Bay Tanaris Gadgetzan Ashenvale Barrens Crossroads
+Ratchet Feralas Desolace Silithus Ungoro Winterspring Felwood Azshara Darkshore Teldrassil Dun Morogh
+Loch Modan Wetlands Arathi Hillsbrad Tarren Mill Southshore Alterac Hinterlands Badlands Searing Gorge
+Burning Steppes Blackrock Swamp Sorrows Blasted Lands Durotar Mulgore Tirisfal Silverpine Stonetalon
+Thousand Needles Dustwallow Theramore Moonglade Everlook Hearthglen Andorhal Plaguelands Kalimdor
+Azeroth Northrend Outland Karazhan Naxxramas Zul'Gurub Gnomeregan Uldaman Maraudon Sunken Temple
+Wailing Caverns Deadmines Stockade Shadowfang Razorfen Scarlet Monastery Stratholme Scholomance
+Dire Maul Ahn'Qiraj Molten Core Blackwing Lair Kargath Grom'gol Menethil Auberdine Astranaar Brill
+Sepulcher Tarren Kharanos Thelsamar Lakeshire Darkshire Sentinel Hill Moonbrook Hogger Mankrik

@@ -74,6 +74,8 @@ Root: HKLM; Subkey: "SOFTWARE\Spoken Players"; ValueType: string; ValueName: "Ra
 ; again when the setup runs again.
 Root: HKLM; Subkey: "SOFTWARE\Spoken Players"; ValueType: string; ValueName: "Game"; ValueData: "{code:ChosenGame}"
 Root: HKLM; Subkey: "SOFTWARE\Spoken Players"; ValueType: dword; ValueName: "Adjusted"; ValueData: "{code:ChosenAdjusted}"
+; Whether the Spanish voices were chosen, chosen again when the setup runs again (and in a silent one).
+Root: HKLM; Subkey: "SOFTWARE\Spoken Players"; ValueType: dword; ValueName: "Spanish"; ValueData: "{code:ChosenSpanish}"
 ; The PowerShell setup's entry in the installed apps, before this installer replaced it.
 Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SpokenGroup"; ValueType: none; Flags: deletekey
 
@@ -107,6 +109,9 @@ var
   GamePage: TWizardPage;
   GameButtons: array of TNewRadioButton;  { retail, WoW Forever, both }
   AdjustBox: TNewCheckBox;  { then the races one by one, on the components page }
+  SpanishPage: TWizardPage;
+  SpanishBox: TNewCheckBox;  { the Spanish voices too }
+  PreviousSpanish: Cardinal;  { 1: the Spanish voices were chosen last time }
   SourceLabel: TNewStaticText;  { on the installing page: where the model being installed comes from }
   PreviousGame: String;  { the game chosen last time ('retail', 'forever', 'all'), '' before }
   PreviousAdjusted: Cardinal;  { 1: its races were then picked one by one }
@@ -145,6 +150,17 @@ begin
   end;
 end;
 
+{ The Spanish voices for a game: how many models, how much more they download. }
+function GameSpanish(Index: Integer): String;
+begin
+  case Index of
+    0: Result := '{#RetailSpanishModels} models, {#RetailSpanishSize} more';
+    1: Result := '{#ForeverSpanishModels} models, {#ForeverSpanishSize} more';
+  else
+    Result := '{#AllSpanishModels} models, {#AllSpanishSize} more';
+  end;
+end;
+
 function GameComponents(Index: Integer): String;
 begin
   case Index of
@@ -176,9 +192,34 @@ begin
   if AdjustBox.Checked then Result := '1' else Result := '0';
 end;
 
+{ The Spanish voices, chosen on a page of their own after the game's (a silent setup: as last time):
+  each chosen race's Spanish twin, beside its model (voices\<model>.es). No voice is
+  registered for them: the engine says a Spanish line with the twin of the voice it was sent to.
+  Not a task: the setup remakes its tasks after the races page, which comes later, and the choice
+  would be lost. }
+function SpanishWanted: Boolean;
+begin
+  Result := SpanishBox.Checked and ('{#SpanishModels}' <> '');
+end;
+
+function ChosenSpanish(Param: String): String;
+begin
+  if SpanishWanted then Result := '1' else Result := '0';
+end;
+
+{ The Spanish voices' box says what they come to for the game chosen. }
+procedure UpdateSpanishBox;
+begin
+  if ChosenIndex >= 0 then
+    SpanishBox.Caption := 'Also the Spanish voices (' + GameSpanish(ChosenIndex) + ')'
+  else
+    SpanishBox.Caption := 'Also the Spanish voices';
+end;
+
 procedure GameClicked(Sender: TObject);
 begin
   WizardForm.NextButton.Enabled := ChosenIndex >= 0;
+  UpdateSpanishBox;
 end;
 
 procedure OpenSource(Sender: TObject);
@@ -241,6 +282,33 @@ begin
   Link.OnClick := @OpenSource;
 end;
 
+{ After the game: the Spanish voices too? (Skipped when this setup has none.) Last time's choice. }
+procedure CreateSpanishPage;
+var
+  Text: TNewStaticText;
+begin
+  SpanishPage := CreateCustomPage(GamePage.ID, 'Spanish voices',
+    'Should lines written in Spanish be said in Spanish?');
+  SpanishBox := TNewCheckBox.Create(SpanishPage);
+  SpanishBox.Parent := SpanishPage.Surface;
+  SpanishBox.Top := 0;
+  SpanishBox.Width := SpanishPage.SurfaceWidth;
+  SpanishBox.Height := ScaleY(17);
+  SpanishBox.Font.Style := [fsBold];
+  SpanishBox.Checked := PreviousSpanish = 1;
+  UpdateSpanishBox;
+  Text := TNewStaticText.Create(SpanishPage);
+  Text.Parent := SpanishPage.Surface;
+  Text.Left := ScaleX(18);
+  Text.Top := SpanishBox.Top + SpanishBox.Height + ScaleY(6);
+  Text.Width := SpanishPage.SurfaceWidth - Text.Left;
+  Text.WordWrap := True;
+  Text.Caption := 'Each character''s voice in Spanish too. A line written in Spanish is said in Spanish by the ' +
+    'same character; English lines, and gaming shorthand like "gg" or "lfm tank", stay English. The voice ' +
+    'engine tells which, line by line. Races without Spanish voices yet borrow a related race''s for a ' +
+    'Spanish line.' + #13#10#13#10 + 'In game, /sp has "Spanish lines in Spanish voices" to turn it off.';
+end;
+
 { On the installing page, under the progress bar: where the model being installed comes from. }
 procedure CreateSourceLabel;
 begin
@@ -255,10 +323,28 @@ begin
   SourceLabel.Caption := '';
 end;
 
+{ Whether a model is a Spanish twin ('orc_male.es'). }
+function IsSpanishModel(Model: String): Boolean;
+begin
+  Result := (Length(Model) > 3) and (Copy(Model, Length(Model) - 2, 3) = '.es');
+end;
+
+{ A model's folder on Hugging Face: its name, a Spanish twin's under es/ ('es/orc_male'). }
+function HubPath(Model: String): String;
+begin
+  if IsSpanishModel(Model) then Result := 'es/' + Copy(Model, 1, Length(Model) - 3) else Result := Model;
+end;
+
 { Where a model is downloaded from: its file on Hugging Face, at the commit the setup was built with. }
 function ModelUrl(Model: String): String;
 begin
-  Result := '{#Source}/resolve/{#Revision}/' + Model + '/model.onnx';
+  Result := '{#Source}/resolve/{#Revision}/' + HubPath(Model) + '/model.onnx';
+end;
+
+{ Whether a model goes in: its race chosen, and for a Spanish twin the Spanish voices too. }
+function ModelChosen(Model, Component: String): Boolean;
+begin
+  Result := WizardIsComponentSelected(Component) and (not IsSpanishModel(Model) or SpanishWanted);
 end;
 
 { The value of Key in a list of 'key=value,...' ('' when it has none). }
@@ -283,7 +369,7 @@ begin
   else begin
     { The address on three lines, broken after a slash: one long line would be cut off. }
     SourceLabel.Caption := 'Downloading the ' + Voice + ' voice from' + #13#10 +
-      '{#Source}/resolve/' + #13#10 + '{#Revision}/' + Model + '/model.onnx';
+      '{#Source}/resolve/' + #13#10 + '{#Revision}/' + HubPath(Model) + '/model.onnx';
     Log('Downloading ' + ModelUrl(Model));
   end;
 end;
@@ -292,7 +378,9 @@ procedure InitializeWizard;
 begin
   RegQueryStringValue(HKLM64, 'SOFTWARE\Spoken Players', 'Game', PreviousGame);
   RegQueryDWordValue(HKLM64, 'SOFTWARE\Spoken Players', 'Adjusted', PreviousAdjusted);
+  RegQueryDWordValue(HKLM64, 'SOFTWARE\Spoken Players', 'Spanish', PreviousSpanish);
   CreateGamePage;
+  CreateSpanishPage;
   CreateSourceLabel;
 end;
 
@@ -385,7 +473,7 @@ begin
       Equals := Pos('=', Pair);
       Model := Copy(Pair, 1, Equals - 1);
       Component := Copy(Pair, Equals + 1, Length(Pair));
-      if WizardIsComponentSelected(Component) and FileExists(ModelPath(Model)) and (SavedHash(Model) = '') then
+      if ModelChosen(Model, Component) and FileExists(ModelPath(Model)) and (SavedHash(Model) = '') then
         Unknown.Add(Model);
     end;
     if Unknown.Count = 0 then Exit;
@@ -502,7 +590,8 @@ end;
 { The races one by one only when asked for on the game page. }
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = wpSelectComponents) and not AdjustBox.Checked;
+  Result := ((PageID = wpSelectComponents) and not AdjustBox.Checked) or (PageID = wpSelectTasks) or
+    ((PageID = SpanishPage.ID) and ('{#SpanishModels}' = ''));
 end;
 
 { The Ready page: the game, then every file the races chosen download, by its whole address (those
@@ -515,8 +604,11 @@ var
 begin
   Result := '';
   if MemoDirInfo <> '' then Result := MemoDirInfo + NewLine + NewLine;
-  if ChosenIndex >= 0 then
-    Result := Result + 'Game:' + NewLine + Space + GameTitle(ChosenIndex) + NewLine + NewLine;
+  if ChosenIndex >= 0 then begin
+    Result := Result + 'Game:' + NewLine + Space + GameTitle(ChosenIndex);
+    if SpanishWanted then Result := Result + ', with the Spanish voices';
+    Result := Result + NewLine + NewLine;
+  end;
   Downloads := '';
   Kept := '';
   Beside := '';
@@ -527,7 +619,7 @@ begin
     Delete(Pairs, 1, Comma);
     Equals := Pos('=', Pair);
     Model := Copy(Pair, 1, Equals - 1);
-    if WizardIsComponentSelected(Copy(Pair, Equals + 1, Length(Pair))) then begin
+    if ModelChosen(Model, Copy(Pair, Equals + 1, Length(Pair))) then begin
       if CompareText(SavedHash(Model), ListValue('{#ModelHashes}', Model)) = 0 then
         Kept := Kept + Space + Model + NewLine
       else if Pos(',' + Model + ',', ',{#LocalModels},') > 0 then
@@ -546,10 +638,44 @@ begin
   Result := Result + MemoComponentsInfo;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+{ What the models still to fetch take on the disk, in bytes: the chosen ones not installed as this setup
+  has them. Setup's own check counts each race's models, not their Spanish twins. }
+function BytesToFetch: Int64;
+var
+  Pairs, Pair, Model: String;
+  Comma, Equals: Integer;
 begin
-  if EngineFree then Result := ''
-  else Result := 'World of Warcraft still has the voices loaded. Close it, then run this setup again.';
+  Result := 0;
+  Pairs := '{#ModelComponents},';
+  while Pairs <> '' do begin
+    Comma := Pos(',', Pairs);
+    Pair := Copy(Pairs, 1, Comma - 1);
+    Delete(Pairs, 1, Comma);
+    Equals := Pos('=', Pair);
+    Model := Copy(Pair, 1, Equals - 1);
+    if ModelChosen(Model, Copy(Pair, Equals + 1, Length(Pair)))
+        and (CompareText(SavedHash(Model), ListValue('{#ModelHashes}', Model)) <> 0) then
+      Result := Result + StrToInt64Def(ListValue('{#ModelSizes}', Model), 0);
+  end;
+end;
+
+{ Before anything is installed: WoW closed, and room on the disk for the voices (one that does not say
+  how much it has free is taken to have enough). }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Needed, Free, Total: Int64;
+begin
+  Result := '';
+  if not EngineFree then begin
+    Result := 'World of Warcraft still has the voices loaded. Close it, then run this setup again.';
+    Exit;
+  end;
+  Needed := BytesToFetch;
+  if (Needed > 0) and GetSpaceOnDisk64(AddBackslash(ExtractFileDrive(ExpandConstant('{app}'))), Free, Total)
+      and (Free < Needed) then
+    Result := 'The voices chosen need ' + IntToStr(Needed div 1048576) + ' MB, and ' +
+      ExtractFileDrive(ExpandConstant('{app}')) + ' has only ' + IntToStr(Free div 1048576) +
+      ' MB free. Make room, or choose fewer voices, then run this setup again.';
 end;
 
 function InitializeUninstall: Boolean;
@@ -647,6 +773,7 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = GamePage.ID then WizardForm.NextButton.Enabled := (ChosenIndex >= 0) or WizardSilent;
+  if CurPageID = SpanishPage.ID then UpdateSpanishBox;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

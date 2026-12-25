@@ -11,11 +11,14 @@ speaks with small neural voice models, one per race and body type, each with sev
 |---|---|
 | `engine/src/lib.rs` | the engine: the COM class, the SAPI interfaces, the model cache, speaking |
 | `engine/src/log.rs` | its log |
+| `engine/src/lang.rs`, `lang_model.rs`, `langid.bin` | which language a line is in, and Spanish chat shorthand written out |
+| `engine/langid/` | trains that language detector (`train.py`), and the lines it learns from |
 | `engine/tools/Sign-Engine.ps1` | signs the built DLL with a certificate made for it (README) |
 | `engine/tools/Test-Voice.ps1` | tries a voice without installing anything |
 | `engine/tools/VoiceNames.ps1` | the voices' and speakers' names, from the models' `voice.json` |
 | `engine/dist/espeak-ng-data/` | espeak-ng's data, which the engine reads at run time |
 | `engine/dist/voices-info/` | what the build needs of each published model: `voice.json`, `tokens.txt`, `model.onnx.sha256` |
+| `engine/dist/voices-info-es/` | the same of the published Spanish models |
 | `installer/` | the Inno Setup script (`SpokenPlayersVoicepack.iss`), its name (`common.iss`) and pictures |
 | `tools/Build-Installer.ps1` | builds the setup into `out/`, the models downloaded from Hugging Face |
 | `tools/voice-info.sh` | writes `voices-info` from a folder of model packs |
@@ -34,7 +37,8 @@ linked in statically, and the C runtime too, so it needs nothing beyond Windows.
   line quick). Windows loads it into a program when that program speaks with one of its voices,
   not when it lists them.
 - **The interfaces SAPI asks of an engine:** `ISpObjectWithToken` (SAPI hands over the voice's token;
-  the engine reads `ModelDir`, `DataDir` and `SpeakerId` from it and loads that model) and
+  the engine reads `ModelDir`, `DataDir` and `SpeakerId` from it; the model loads with the first line
+  said with it) and
   `ISpTTSEngine` (`GetOutputFormat`: 16-bit mono PCM at the model's rate, 22,050 Hz; `Speak`: SAPI's
   text fragments, already parsed out of any XML).
 - **Speaking.** The fragments are joined into runs that share their rate, pitch and volume, and each
@@ -59,6 +63,27 @@ linked in statically, and the C runtime too, so it needs nothing beyond Windows.
   before December 2026 ignore bookmarks and say such a line in that voice. Under Wine, SapiFix
   hands the engine these bookmarks as Windows' SAPI does (Wine's own SAPI drops them): SapiFix from
   December 2026 on.
+
+- **Spanish lines in Spanish voices.** A model's Spanish twin (the same speakers in the same order) is
+  installed beside it as `<ModelDir>.es` (`voices\orc_male.es`), when the setup was asked for the
+  Spanish voices. No voice is registered for it: the engine finds it by that name. For each line sent
+  to a model that has one, the engine judges the language (`lang.rs`): a small neural network compiled
+  into the engine (a character-level CNN, about 155,000 weights, trained by `engine/langid/train.py` on
+  invented chat lines of English, Spanish, Portuguese, French and German and on lines of gaming
+  shorthand alone). A line is Spanish only when the network is sure enough (the threshold in
+  `lang_model.rs`, tuned so that wrongly Spanish costs twice wrongly English); anything else, shorthand
+  alone ("gg", "lfm tank sm") and Portuguese, French or German included, stays English. A Spanish line
+  is said by the twin, with the same speaker, and its chat shorthand written out in Spanish (`q` que,
+  `xq` porque, `gg` ge ge). A model without a twin uses a related race's (`STAND_INS` in `lib.rs`), its
+  speaker by name, a player voice as the player, anyone else one of its everyday voices; a leader the
+  twin of their race (`LEADER_STAND_INS`); the murlocs stay English. The addon helps with bookmarks in
+  front of the line: `spsay:es:<text>` the line as a Spanish voice should say it (said as it is; empty
+  where that is the text sent), `splid:<text>` the line to judge (no item links, raid icons, web links
+  or hidden words), `spoff:es` to keep the line out of Spanish (its setting off), `splang:<language>` to
+  say which it is in (`en`: English only). Without them the engine judges the line it was sent and
+  writes its shorthand out itself. A model loads only for a line said with it (what the engine must
+  know of one before comes from its `voice.json`), so Spanish lines take no memory for the English
+  model.
 
 ### The voices (registry)
 
@@ -127,6 +152,10 @@ nothing (2026-11-17 to 11-22) lost their voices on Windows 11 within a day or so
 
 ## The installer
 
+- The first page also asks whether to install the Spanish voices (off unless chosen; last time's choice
+  is kept: `Spanish` under `HKLM\SOFTWARE\Spoken Players`): each chosen model's Spanish twin, about
+  1.3 GB more for WoW Forever, downloaded from `es/<model>/` on Hugging Face.
+- It checks that the disk has room for the models it has to fetch before it installs anything.
 - First it asks which game the player plays: retail (every race but WoW Forever's Skyborne), WoW
   Forever (its nine races) or both, each with the raid voices. Nothing is chosen for them; run again,
   last time's choice is. The races page (one component per race, by faction, plus leaders and

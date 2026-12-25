@@ -37,7 +37,7 @@ the PCs it installs on trust. `-Remove` takes the certificates out again. Sign a
 
 Double-click `Build Installer.cmd`, or run `tools\Build-Installer.ps1`. The setup lands in `out\`.
 It downloads the voice models from Hugging Face, https://huggingface.co/sahnetee/spoken-players, as
-the published setup does (`engine\dist\voices-info` names them, with their SHA-256; the build checks
+the published setup does (`engine\dist\voices-info`, and `voices-info-es` for the Spanish ones, name them, with their SHA-256; the build checks
 that Hugging Face has each, and the setup downloads them from the commit it saw). To install models of
 your own, or changed ones, put each in its own folder in `engine\dist\voices-multi\` (`model.onnx`,
 `tokens.txt`, `voice.json`) and build with `-Local`: the setup in `out\local\` installs those from the
@@ -47,7 +47,8 @@ full address of every file it will download, and shows each one's as it download
 ## 4. Install
 
 Close WoW and run `out\SpokenPlayersVoicepack-Setup.exe`. It asks which game you play (retail, WoW
-Forever or both) and installs that game's voices, replacing any installed voicepack.
+Forever or both), and whether you want the Spanish voices too, and installs that game's voices,
+replacing any installed voicepack.
 
 To try one voice without installing anything: `engine\tools\Test-Voice.ps1 -Voice orc_male`
 (registers it for your user only and writes WAV files; `-Cleanup` removes it).
@@ -72,8 +73,9 @@ Proton 10 or newer, or Wine 10 or newer.
    It finds WoW's Wine prefix (Steam, also as a Flatpak or Snap, Lutris, Heroic, Faugus,
    umu-launcher, plain Wine) and runs the Windows setup there with that prefix's own Proton or Wine,
    then installs SapiFix and turns on WoW's `winePlatformTTS`. Nothing else needs installing.
-4. It asks which WoW you play (retail, WoW Forever or both) and downloads that game's voices from
-   Hugging Face (about 1.5 GB for WoW Forever, 3.5 GB for both), then checks silently that they speak.
+4. It asks which WoW you play (retail, WoW Forever or both), and whether you want the Spanish voices too
+   (about 1.3 GB more), and downloads that game's voices from Hugging Face (about 1.5 GB for WoW
+   Forever, 3.5 GB for both), then checks silently that they speak.
 5. Start WoW and type `/sp`.
 
 Run `bash install.sh` again to update; `--uninstall` takes it all out again, `--prefix DIR` names

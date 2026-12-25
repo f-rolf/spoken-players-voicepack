@@ -18,6 +18,12 @@
       - compiles the setup (installer\SpokenPlayersVoicepack.iss), its version the build's date and time
     Not in it: the addon, which is installed on its own (from CurseForge).
 
+    Spanish voices: a model's Spanish twin (the same speakers in the same order) as published
+    (engine\dist\voices-info-es), else packed here (engine\dist\voices-es), each in a folder of the
+    model's name. The setup installs them when asked (its first page) into {app}\voices\<model>.es,
+    beside the model, from es/<model>/ on Hugging Face, and registers no voice for them: the engine says
+    a Spanish line with the twin of the voice it was sent to.
+
     -Local builds a setup with models not on Hugging Face (your own, or changed ones): it installs
     those only from the voices\ folder beside it, where the build copies them, and the rest from
     Hugging Face.
@@ -55,17 +61,25 @@ $Build = Join-Path $Installer 'build'
 # packs here first, to try them. -Packs: from that one folder only.
 $PacksHere, $InfoHere = (Join-Path $Dist 'voices-multi'), (Join-Path $Dist 'voices-info')
 $Sources = $(if ($Packs) { @($Packs) } elseif ($Local) { @($PacksHere, $InfoHere) } else { @($InfoHere, $PacksHere) })
+# The Spanish twins likewise: as published, else packed here.
+$EsPacks, $EsInfo = (Join-Path $Dist 'voices-es'), (Join-Path $Dist 'voices-info-es')
+$EsSources = $(if ($Local) { @($EsPacks, $EsInfo) } else { @($EsInfo, $EsPacks) })
 function Test-Files([string]$dir, [string[]]$files) {
     -not ($files | Where-Object { -not (Test-Path (Join-Path $dir $_)) })
 }
-$Folders = [ordered]@{}
-foreach ($source in $Sources) {
-    foreach ($folder in Get-ChildItem $source -Directory -ErrorAction SilentlyContinue) {
-        $usable = (Test-Files $folder.FullName 'model.onnx', 'tokens.txt', 'voice.json') -or
-                  (Test-Files $folder.FullName 'model.onnx.sha256', 'tokens.txt', 'voice.json')
-        if ($usable -and -not $Folders.Contains($folder.Name)) { $Folders[$folder.Name] = $folder }
+function Find-Folders([string[]]$sources) {
+    $found = [ordered]@{}
+    foreach ($source in $sources) {
+        foreach ($folder in Get-ChildItem $source -Directory -ErrorAction SilentlyContinue) {
+            $usable = (Test-Files $folder.FullName 'model.onnx', 'tokens.txt', 'voice.json') -or
+                      (Test-Files $folder.FullName 'model.onnx.sha256', 'tokens.txt', 'voice.json')
+            if ($usable -and -not $found.Contains($folder.Name)) { $found[$folder.Name] = $folder }
+        }
     }
+    $found
 }
+$Folders = Find-Folders $Sources
+$EsFolders = Find-Folders $EsSources
 if (-not $Out) { $Out = Join-Path $Root $(if ($Local) { 'out\local' } else { 'out' }) }
 $Out = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Out))  # Inno Setup's /O as well
 
@@ -131,6 +145,29 @@ foreach ($folder in $Folders.Values | Sort-Object Name) {
 }
 if ($models.Count -eq 0) { throw "no finished voices in $($Sources -join ' or ')" }
 
+# The Spanish twins of the models going in: the same speakers in the same order (the engine and the
+# addon pick a speaker by its number), else left out.
+function Get-Speakers([string]$dir) { @((Get-Content (Join-Path $dir 'voice.json') -Raw -Encoding UTF8 | ConvertFrom-Json).speakers) }
+$spanish = @()
+foreach ($m in $models) {
+    $folder = $EsFolders[$m.Name]
+    if (-not $folder) { continue }
+    if (((Get-Speakers $folder.FullName) -join ',') -ne ((Get-Speakers $m.Folder) -join ',')) {
+        Write-Warning "leaving out the Spanish $($m.Name): its speakers are not the model's"; continue
+    }
+    $model = Join-Path $folder.FullName 'model.onnx'
+    if (Test-Path $model) {
+        $hash, $size = (Get-FileHash $model -Algorithm SHA256).Hash.ToLower(), (Get-Item $model).Length
+    } else {
+        $hash, $size = (Get-Content "$model.sha256" -TotalCount 1).Trim() -split '\s+'
+        $model = $null
+    }
+    $name = "$($m.Name).es"
+    $spanish += [pscustomobject]@{ Name = $name; Base = $m.Name; Folder = $folder.FullName; Group = $m.Group
+                                   Component = $m.Component; Hash = $hash; Size = [long]$size; Model = $model
+                                   File = "$name-$($hash.Substring(0, 12)).onnx"; Hub = "es/$($m.Name)"; Url = '' }
+}
+
 # 2. Where the setup gets the models: Hugging Face, from its commit now (resolve/<commit>/<model>/
 #    model.onnx), each model there exactly as here. -Local: the models Hugging Face does not have as
 #    here (not uploaded yet) from a voices\ folder beside the setup, where they are copied.
@@ -141,10 +178,11 @@ $Revision = (Invoke-RestMethod $api).sha
 $published = @{}
 $tree = Invoke-RestMethod "$api/tree/$Revision`?recursive=true"  # one array (PowerShell 5 does not unroll it)
 foreach ($entry in $tree) {
-    if ($entry.path -match '^([^/]+)/model\.onnx$' -and $entry.lfs) { $published[$Matches[1]] = $entry.lfs.oid }
+    if ($entry.path -match '^((?:es/)?[^/]+)/model\.onnx$' -and $entry.lfs) { $published[$Matches[1]] = $entry.lfs.oid }
 }
-foreach ($m in $models | Where-Object { $published[$_.Name] -eq $_.Hash }) { $m.Url = "$Source/resolve/$Revision/$($m.Name)/model.onnx" }
-$missing = @($models | Where-Object { -not $_.Url })
+foreach ($m in $models) { $m | Add-Member Hub $m.Name }
+foreach ($m in @($models) + @($spanish) | Where-Object { $published[$_.Hub] -eq $_.Hash }) { $m.Url = "$Source/resolve/$Revision/$($m.Hub)/model.onnx" }
+$missing = @(@($models) + @($spanish) | Where-Object { -not $_.Url })
 if ($missing -and -not $Local) {
     throw ("not on Hugging Face ($Source) as they are here: $($missing.Name -join ', '). Build with -Local " +
            "for the setup to install them from the voices folder beside it")
@@ -165,14 +203,18 @@ if (Test-Path $Build) { Remove-Item $Build -Recurse -Force }
 New-Item $Build -ItemType Directory | Out-Null
 $iss = [Collections.Generic.List[string]]::new()
 $iss.Add('; Written by tools\Build-Installer.ps1 for this build: do not edit.')
-$iss.Add("#define Models `"$($models.Name -join ',')`"")
+$iss.Add("#define Models `"$(@(@($models.Name) + @($spanish.Name)) -join ',')`"")
+# The Spanish twins (installed when the setup's Spanish page says so: SpanishWanted), each beside its model.
+$iss.Add("#define SpanishModels `"$(@($spanish.Name) -join ',')`"")
 $iss.Add("#define Components `"$(@($models.Component | Select-Object -Unique) -join ',')`"")
-$iss.Add("#define ModelComponents `"$(($models | ForEach-Object { "$($_.Name)=$($_.Component)" }) -join ',')`"")
+$iss.Add("#define ModelComponents `"$((@($models) + @($spanish) | ForEach-Object { "$($_.Name)=$($_.Component)" }) -join ',')`"")
 $iss.Add("#define Source `"$Source`"")
 $iss.Add("#define Revision `"$Revision`"")
 # Each model's SHA-256, and those installed from the voices folder beside the setup (-Local), for the
 # Ready page's list of what is downloaded from where.
-$iss.Add("#define ModelHashes `"$(($models | ForEach-Object { "$($_.Name)=$($_.Hash)" }) -join ',')`"")
+$iss.Add("#define ModelHashes `"$((@($models) + @($spanish) | ForEach-Object { "$($_.Name)=$($_.Hash)" }) -join ',')`"")
+# Each model's size in bytes, for the setup's check that the disk has room for what it fetches.
+$iss.Add("#define ModelSizes `"$((@($models) + @($spanish) | ForEach-Object { "$($_.Name)=$($_.Size)" }) -join ',')`"")
 $iss.Add("#define LocalModels `"$(@($missing.Name) -join ',')`"")
 # Each game: its components, how many models and how much it downloads, for the choice's page.
 $games = [ordered]@{
@@ -185,6 +227,9 @@ foreach ($game in $games.Keys) {
     $iss.Add("#define ${game}Components `"$(@($of.Component | Select-Object -Unique) -join ',')`"")
     $iss.Add("#define ${game}Models `"$($of.Count)`"")
     $iss.Add("#define ${game}Size `"$('{0:0.0}' -f (($of | Measure-Object Size -Sum).Sum / 1GB)) GB`"")
+    $twins = @($spanish | Where-Object { $_.Base -in $of.Name })
+    $iss.Add("#define ${game}SpanishModels `"$($twins.Count)`"")
+    $iss.Add("#define ${game}SpanishSize `"$('{0:0.0}' -f (($twins | Measure-Object Size -Sum).Sum / 1GB)) GB`"")
 }
 $names = @($ForeverGroups | Where-Object { $RaceNames.ContainsKey($_) } | ForEach-Object { $RaceNames[$_] })
 # Every race unticked, before the game's are ticked.
@@ -224,9 +269,27 @@ foreach ($m in $models) {
         $iss.Add("Source: `"$($m.Url)`"; $model; Check: ModelFromWeb('$($m.Name)', '$($m.Hash)', '$($m.File)'); BeforeInstall: ModelFetching('$shown', '$($m.Name)'); $saved; Flags: external download ignoreversion")
     }
 }
+foreach ($m in $spanish) {
+    $into = "{app}\voices\$($m.Name)"
+    $only = "Components: $($m.Component)"
+    foreach ($small in 'tokens.txt', 'voice.json') {
+        $iss.Add("Source: $(Quote (Join-Path $m.Folder $small)); DestDir: `"$into`"; $only; Check: SpanishWanted; Flags: ignoreversion")
+    }
+    $shown = ((Get-ModelVoice $Folders[$m.Base].FullName).Name -replace '^Spoken Players ', '').Replace("'", "''") + ' (Spanish)'
+    $model = "DestDir: `"$into`"; DestName: `"model.onnx`"; $only; Hash: `"$($m.Hash)`"; ExternalSize: $($m.Size)"
+    $saved = "AfterInstall: ModelInstalled('$($m.Name)', '$($m.Hash)')"
+    $iss.Add("Source: `"{src}\voices\$($m.File)`"; $model; Check: SpanishWanted and ModelFromDisk('$($m.Name)', '$($m.Hash)', '$($m.File)'); BeforeInstall: ModelFetching('$shown', ''); $saved; Flags: external ignoreversion")
+    if ($m.Url) {
+        $iss.Add("Source: `"$($m.Url)`"; $model; Check: SpanishWanted and ModelFromWeb('$($m.Name)', '$($m.Hash)', '$($m.File)'); BeforeInstall: ModelFetching('$shown', '$($m.Name)'); $saved; Flags: external download ignoreversion")
+    }
+}
 $iss.Add('')
 $iss.Add('[InstallDelete]')
 foreach ($m in $models) { $iss.Add("Type: filesandordirs; Name: `"{app}\voices\$($m.Name)`"; Components: not $($m.Component)") }
+foreach ($m in $spanish) {
+    $iss.Add("Type: filesandordirs; Name: `"{app}\voices\$($m.Name)`"; Components: not $($m.Component)")
+    $iss.Add("Type: filesandordirs; Name: `"{app}\voices\$($m.Name)`"; Check: not SpanishWanted")
+}
 $iss.Add('')
 $iss.Add('[Registry]')
 foreach ($m in $models) {
@@ -265,6 +328,7 @@ if ($LASTEXITCODE -ne 0) { throw "Inno Setup could not compile the setup (exit c
 $setup = Get-Item (Join-Path $Out 'SpokenPlayersVoicepack-Setup.exe')
 $size = ($models | Measure-Object Size -Sum).Sum
 $count = ($models | ForEach-Object { $_.Voices.Count } | Measure-Object -Sum).Sum
+$esSize = ($spanish | Measure-Object Size -Sum).Sum
 Write-Host ''
 Write-Host "Built: Spoken Players Voicepack $Version, $($models.Count) models (a Windows voice each), $count speakers" -ForegroundColor Green
 Write-Host "  setup:  $($setup.FullName) ($([Math]::Round($setup.Length / 1MB, 1)) MB)"
@@ -272,6 +336,7 @@ foreach ($game in $games.Keys) {
     Write-Host ("  {0,-8} {1,2} models, {2:0.00} GB" -f $game, $games[$game].Count, (($games[$game] | Measure-Object Size -Sum).Sum / 1GB))
 }
 Write-Host "  models: $([Math]::Round($size / 1GB, 2)) GB, downloaded by the setup from $Source (commit $($Revision.Substring(0, 7)))"
+Write-Host "  Spanish: $($spanish.Count) models, $([Math]::Round($esSize / 1GB, 2)) GB more when asked for"
 if ($missing) {
     Write-Host "  but $($missing.Name -join ', ') from $(Join-Path $Out 'voices') only (-Local)" -ForegroundColor Yellow
 }

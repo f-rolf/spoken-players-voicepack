@@ -5,7 +5,9 @@
 # only the voices that changed are downloaded.
 #
 #   bash install.sh                           asks which game you play, then installs its voices
-#   bash install.sh --game forever|retail|all that game's voices, without asking
+#   bash install.sh --game forever|retail|all that game's voices, without asking (the Spanish ones as last
+#                                             time, unless --spanish or --no-spanish says)
+#   bash install.sh --spanish | --no-spanish  the Spanish voices too, or not, without asking
 #   bash install.sh --wizard                  the voicepack's setup window instead, races one by one
 #   bash install.sh --prefix DIR              that prefix (the folder with drive_c in it)
 #   bash install.sh --test                    checks again that the voices speak (silently)
@@ -17,6 +19,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 prefix=
 game=
+spanish=
 mode=install
 yes=
 dry_run=
@@ -28,6 +31,8 @@ while (( $# )); do
     --game)
       game=${2:?--game needs forever, retail or all}; shift
       [[ $game == forever || $game == retail || $game == all ]] || { echo "--game is forever, retail or all, not $game" >&2; exit 2; } ;;
+    --spanish) spanish=yes ;;
+    --no-spanish) spanish=no ;;
     --wizard) mode=wizard ;;
     --test) mode=test ;;
     --uninstall) mode=uninstall ;;
@@ -196,6 +201,13 @@ last_game() {
        inside && /^"Game"="/ { sub(/^"Game"="/, ""); sub(/".*/, ""); print; exit }' "$prefix/system.reg"
 }
 
+# Whether the Spanish voices were chosen last time in this prefix: yes, no, or nothing before.
+last_spanish() {
+  [[ -f $prefix/system.reg ]] || return 0
+  awk '/^\[/ { inside = tolower($0) ~ /^\[software\\\\spoken players\]/ }
+       inside && /^"Spanish"=dword:/ { print ($0 ~ /dword:0*1$/) ? "yes" : "no"; exit }' "$prefix/system.reg"
+}
+
 game_title() {
   case $1 in retail) echo 'Retail' ;; forever) echo 'WoW Forever' ;; all) echo 'Both games' ;; *) echo "$1" ;; esac
 }
@@ -206,6 +218,11 @@ echo
 
 case $mode in
   install)
+    # --game asks nothing: the Spanish voices as last time, none before.
+    if [[ -n $game && -z $spanish ]]; then
+      spanish=$(last_spanish)
+      spanish=${spanish:-no}
+    fi
     if [[ -z $game ]]; then
       last=$(last_game)
       default=; [[ $last == retail ]] && default=1; [[ $last == forever ]] && default=2; [[ $last == all ]] && default=3
@@ -220,8 +237,18 @@ case $mode in
       case $choice in 1) game=retail ;; 2) game=forever ;; 3) game=all ;; *) echo "No such choice: $choice" >&2; exit 2 ;; esac
       echo
     fi
-    echo "Installing the voices for $(game_title "$game"). The first time downloads them (about 70 MB each); after that, only those that changed."
-    args=(/quiet "/game=$game") ;;
+    if [[ -z $spanish ]]; then
+      last=$(last_spanish)
+      echo 'Spanish voices too? Each character then says a line written in Spanish in Spanish; English lines'
+      echo 'and gaming shorthand stay English. About 1.3 GB more for WoW Forever.'
+      prompt='Spanish voices too? [y/N] '
+      [[ $last == yes ]] && prompt='Spanish voices too? [Y/n, as last time] '
+      answer=$(ask "$prompt") || { echo "No terminal to ask on: say --spanish or --no-spanish." >&2; exit 2; }
+      if [[ -z $answer ]]; then spanish=${last:-no}; elif [[ $answer == [yY]* ]]; then spanish=yes; else spanish=no; fi
+      echo
+    fi
+    echo "Installing the voices for $(game_title "$game")$([[ $spanish == yes ]] && echo ', with the Spanish voices'). The first time downloads them (about 70 MB each); after that, only those that changed."
+    args=(/quiet "/game=$game" "$([[ $spanish == yes ]] && echo /spanish || echo /nospanish)") ;;
   wizard)
     echo "The voicepack's setup opens next, in a window: follow it."
     args=() ;;

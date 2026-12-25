@@ -3,4 +3,5 @@
 # The engine's data (espeak-ng's, the voices' tokens) is read byte for byte: never convert line ends
 engine/dist/** -text
 *.png binary
+*.bin binary
 *.ico binary

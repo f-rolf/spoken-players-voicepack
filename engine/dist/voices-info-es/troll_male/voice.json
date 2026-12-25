@@ -1,0 +1,32 @@
+{
+  "name": "troll_male",
+  "model_type": "vits",
+  "comment": "piper",
+  "language": "Spanish",
+  "voice": "es",
+  "has_espeak": 1,
+  "n_speakers": 6,
+  "sample_rate": 22050,
+  "speakers": [
+    "player",
+    "spoken_shaman",
+    "spoken_dark",
+    "spoken_standard",
+    "rokhan",
+    "voljin"
+  ],
+  "labels": [
+    "Player",
+    "Shaman",
+    "Dark",
+    "Standard",
+    "Rokhan",
+    "Voljin"
+  ],
+  "recipe": 3,
+  "inference": {
+    "noise_scale": 0.6,
+    "length_scale": 1.0,
+    "noise_w": 0.65
+  }
+}

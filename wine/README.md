@@ -29,7 +29,8 @@ game you chose last time, and downloads only the voices that changed.
 
 | | |
 |---|---|
-| `bash install.sh --game forever` | no question asked (or `retail`, `all`) |
+| `bash install.sh --game forever` | no question asked (or `retail`, `all`); the Spanish voices as last time, or as `--spanish` says |
+| `bash install.sh --spanish` | the Spanish voices too, without asking (`--no-spanish`: not) |
 | `bash install.sh --wizard` | the voicepack's setup window instead, to pick races one by one |
 | `bash install.sh --prefix DIR` | WoW's prefix, when it is not found or there are several (the folder with `drive_c` in it) |
 | `bash install.sh --test` | checks again that the voices speak (silently) |
@@ -122,6 +123,6 @@ wants events from an ISpAudio), so the Spoken Players voices' lines can be said 
 | File | What it is |
 |---|---|
 | `sapifix.c`, `sapifix.def` | SapiFix: the voice, the stream, their registration, the log |
-| `setup.c`, `setup.rc` | `SpokenPlayersVoicepack-Wine.exe` (`/quiet`, `/game=`, `/test`, `/uninstall`, `/novoicepack`) |
+| `setup.c`, `setup.rc` | `SpokenPlayersVoicepack-Wine.exe` (`/quiet`, `/game=`, `/spanish`, `/nospanish`, `/test`, `/uninstall`, `/novoicepack`) |
 | `install.sh` | finds WoW's prefix and its Proton or Wine, and runs the .exe in it |
 | `Build-Wine.ps1` | the build |

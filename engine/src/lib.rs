@@ -17,6 +17,7 @@
 //! from where (the modules on the calling thread's stack, as module+offset): what the engine is asked
 //! to do while a game loads, and how long it holds it up.
 
+mod lang;
 mod log;
 
 use std::collections::HashMap;
@@ -316,6 +317,164 @@ fn find_voice(name: &str) -> Option<(String, String)> {
     result
 }
 
+// ---- Spanish ----
+//
+// A model may have a Spanish twin: the same speakers, trained on the Spanish game's voices, in a
+// folder of the same name with ".es" after it (`voices\orc_male.es` beside `voices\orc_male`). The
+// setup installs them only when asked for, and registers no voice for them: every voice WoW lists
+// costs every player load time (a WoW bug), so the Spanish voices are the same voices, speaking
+// Spanish where a line is (lang.rs). A model without a twin (a race no one trained in Spanish yet,
+// the leaders) speaks a Spanish line with a stand-in's: its kin's, else another of the same body
+// type; the murlocs keep their own.
+
+/// For a model with no Spanish twin, the races whose Spanish voices stand in for it (folder names):
+/// the first one installed (the Skyborne are WoW Forever's: a retail install has none).
+const STAND_INS: &[(&str, &[&str])] = &[
+    ("bloodelf", &["skyborne", "nightelf"]), ("darkiron", &["dwarf"]), ("dracthyr", &["human"]),
+    ("draenei", &["human"]), ("earthen", &["dwarf"]), ("goblin", &["gnome"]), ("kultiran", &["human"]),
+    ("mechagnome", &["gnome"]), ("nightborne", &["nightelf"]), ("pandaren", &["dwarf"]),
+    ("voidelf", &["skyborne", "nightelf"]), ("vulpera", &["gnome"]), ("worgen", &["human"]),
+    ("zandalari", &["troll"]),
+];
+
+/// For the leaders' model, by speaker: the race and body type whose Spanish voices stand in.
+const LEADER_STAND_INS: &[(&str, &str)] = &[
+    ("alexstrasza", "human_female"), ("deathwing", "orc_male"), ("garrosh", "orc_male"),
+    ("guldan", "orc_male"), ("illidan", "nightelf_male"), ("kelthuzad", "undead_male"),
+    ("kiljaeden", "orc_male"), ("lichking", "undead_male"), ("medivh", "human_male"),
+    ("nzoth", "undead_male"), ("sylvanas", "undead_female"), ("tirion", "human_male"),
+    ("varian", "human_male"),
+];
+
+/// The strings of a list in a voice.json (`"speakers": ["player", ...]`). Its keys are unique in
+/// that file and its names plain, so a plain search does; no JSON parser for one list.
+fn json_list(info: &str, key: &str) -> Vec<String> {
+    let Some(at) = info.find(&format!("\"{key}\"")) else { return Vec::new() };
+    let rest = &info[at + key.len() + 2..];
+    let (Some(open), Some(close)) = (rest.find('['), rest.find(']')) else { return Vec::new() };
+    if close < open {
+        return Vec::new();
+    }
+    rest[open + 1..close].split(',').map(|item| item.trim().trim_matches('"').to_string())
+        .filter(|item| !item.is_empty()).collect()
+}
+
+/// A model folder's speakers by name, in the engine's order (its voice.json's); looked up once.
+fn speakers_of(model_dir: &str) -> Vec<String> {
+    static FOUND: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+    let found = FOUND.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(names) = found.lock().ok().and_then(|f| f.get(model_dir).cloned()) {
+        return names;
+    }
+    let info = std::fs::read_to_string(format!("{model_dir}\\voice.json")).unwrap_or_default();
+    let names = json_list(&info, "speakers");
+    if let Ok(mut found) = found.lock() {
+        found.insert(model_dir.to_string(), names.clone());
+    }
+    names
+}
+
+/// The speaker of the model in `dir` who says what speaker `name` of another model would: the same
+/// one where it has them ("player", "thrall"), a player voice as its player ("draenei_player"), else
+/// one of its everyday voices (its player and Spoken's own), the same for that name every time.
+fn speaker_in(dir: &str, name: &str) -> Option<i32> {
+    let speakers = speakers_of(dir);
+    if speakers.is_empty() {
+        return None;
+    }
+    if let Some(at) = speakers.iter().position(|s| s == name) {
+        return Some(at as i32);
+    }
+    // A player voice ("draenei_player", "lightforged_player") as the player.
+    if name.ends_with("_player") {
+        if let Some(at) = speakers.iter().position(|s| s == "player") {
+            return Some(at as i32);
+        }
+    }
+    let everyday: Vec<usize> = (0..speakers.len())
+        .filter(|&i| speakers[i] == "player" || speakers[i].starts_with("spoken_")).collect();
+    let pool = if everyday.is_empty() { (0..speakers.len()).collect() } else { everyday };
+    let hash = name.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    Some(pool[hash as usize % pool.len()] as i32)
+}
+
+/// The Spanish voice for speaker `speaker` of the model in `model_dir`: its twin's same speaker,
+/// else a stand-in's (STAND_INS, LEADER_STAND_INS); the folder and the speaker. None where no
+/// Spanish voice is installed for it. Looked up once per model and speaker.
+fn spanish_voice(model_dir: &str, speaker: i32) -> Option<(String, i32)> {
+    static FOUND: OnceLock<Mutex<HashMap<(String, i32), Option<(String, i32)>>>> = OnceLock::new();
+    let found = FOUND.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (model_dir.to_string(), speaker);
+    if let Some(known) = found.lock().ok().and_then(|f| f.get(&key).cloned()) {
+        return known;
+    }
+    let installed = |dir: &str| Path::new(dir).join("model.onnx").is_file();
+    let name = speakers_of(model_dir).get(speaker.max(0) as usize).cloned().unwrap_or_else(|| speaker.to_string());
+    let dir = Path::new(model_dir);
+    let folder = dir.file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let twin = format!("{model_dir}.es");
+    let result = if installed(&twin) {
+        speaker_in(&twin, &name).map(|s| (twin, s))
+    } else {
+        let stand_ins: Vec<String> = if folder == "leaders" {
+            LEADER_STAND_INS.iter().filter(|(leader, _)| *leader == name).map(|(_, to)| to.to_string()).collect()
+        } else {
+            folder.rsplit_once('_').and_then(|(race, body)| {
+                let (_, kin) = STAND_INS.iter().find(|(from, _)| *from == race)?;
+                Some(kin.iter().map(|to| format!("{to}_{body}")).collect())
+            }).unwrap_or_default()
+        };
+        stand_ins.iter()
+            .filter_map(|to| Some(dir.parent()?.join(format!("{to}.es")).to_string_lossy().into_owned()))
+            .find(|to| installed(to))
+            .and_then(|to| speaker_in(&to, &name).map(|s| (to, s)))
+    };
+    if log::enabled() {
+        log::write(&format!("Spanish voice for {folder} {name}: {result:?}"));
+    }
+    if let Ok(mut found) = found.lock() {
+        found.insert(key, result.clone());
+    }
+    result
+}
+
+/// A bookmark of the addon's (`splang:`, `spsay:es:`, `splid:`), its text.
+fn mark_text<'a>(parts: &'a [Part], prefix: &str) -> Option<&'a str> {
+    parts.iter().find_map(|part| match part {
+        Part::Mark(mark) => mark.strip_prefix(prefix),
+        _ => None,
+    })
+}
+
+/// A line's runs as the Spanish voice says them: the addon's Spanish wording of the line
+/// (`spsay:es:`, its own Spanish replacements done: said as it is) in place of its text where it sent
+/// one (an empty one: the text as it is, the wording being the same), else the text with shorthand
+/// written out the Spanish way (lang.rs).
+fn spanish_parts(parts: Vec<Part>, alt: Option<&str>) -> Vec<Part> {
+    if alt == Some("") {
+        return parts;
+    }
+    let mut out = Vec::with_capacity(parts.len());
+    let mut placed = false;
+    for part in parts {
+        match part {
+            Part::Say(mut run) => {
+                match alt {
+                    Some(_) if placed => continue,
+                    Some(alt) => {
+                        run.text = alt.to_string();
+                        placed = true;
+                    }
+                    None => run.text = lang::spanish_text(&run.text),
+                }
+                out.push(Part::Say(run));
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// One model's place in the cache: the model once loaded (None before, or after it was unloaded to
 /// make room), and when it was last asked for. Each model loads under its own lock, so a model being
 /// loaded holds up only the lines waiting for that model, never a line of one already loaded.
@@ -417,6 +576,30 @@ fn inference(info: &str, key: &str, default: f32) -> f32 {
     let rest = info[at + key.len() + 2..].trim_start().strip_prefix(':').unwrap_or("").trim_start();
     let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(rest.len());
     rest[..end].parse().ok().filter(|v: &f32| v.is_finite() && *v >= 0.0).unwrap_or(default)
+}
+
+/// A model's sample rate and how many speakers it has, from its voice.json without loading it (from the
+/// model, loaded, where that does not say). None for a folder without a model. Looked up once.
+fn model_facts(model_dir: &str, data_dir: &str) -> Option<(u32, i32)> {
+    static FOUND: OnceLock<Mutex<HashMap<String, (u32, i32)>>> = OnceLock::new();
+    let found = FOUND.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(facts) = found.lock().ok()?.get(model_dir) {
+        return Some(*facts);
+    }
+    if !Path::new(model_dir).join("model.onnx").is_file() {
+        log::write(&format!("no model in {model_dir}"));
+        return None;
+    }
+    let info = std::fs::read_to_string(format!("{model_dir}\\voice.json")).unwrap_or_default();
+    let (rate, speakers) = (inference(&info, "sample_rate", 0.0) as u32, inference(&info, "n_speakers", 0.0) as i32);
+    let facts = if rate > 0 && speakers > 0 {
+        (rate, speakers)
+    } else {
+        let model = load_model(model_dir, data_dir)?;
+        (model.sample_rate, model.speakers)
+    };
+    found.lock().ok()?.insert(model_dir.to_string(), facts);
+    Some(facts)
 }
 
 /// Counts itself in a counter while it lives (a panic included).
@@ -773,10 +956,12 @@ fn preloader(after: Duration) {
     }
 }
 
-/// The voice a token names: its model and speaker.
+/// The voice a token names: its model (loaded when a line is said with it, not before: a Spanish line
+/// is said with another) and speaker, and what is known of the model without loading it.
 #[derive(Clone)]
 struct Voice {
-    model: Arc<Model>,
+    sample_rate: u32,
+    speakers: i32,
     model_dir: String,
     data_dir: String,
     speaker: i32,
@@ -820,11 +1005,11 @@ impl ISpObjectWithToken_Impl for Engine_Impl {
                 return None;
             };
             let speaker = token_dword(&token, w!("SpeakerId")).unwrap_or(0) as i32;
-            let model = load_model(&model_dir, &data_dir)?;
+            let (sample_rate, speakers) = model_facts(&model_dir, &data_dir)?;
             if log::enabled() {
                 log::write(&format!("voice #{number} {name}: {:?} (from {})", started.elapsed(), caller()));
             }
-            Some(Voice { model, model_dir, data_dir, speaker, name })
+            Some(Voice { sample_rate, speakers, model_dir, data_dir, speaker, name })
         }));
         match result {
             Ok(Some(voice)) => {
@@ -856,7 +1041,8 @@ struct Run {
 enum Part {
     Say(Run),
     Silence(u32),
-    /// A bookmark's name: WoW's own ("Start", "End") and the addon's (`spmap:`, `spwho:`).
+    /// A bookmark's name: WoW's own ("Start", "End") and the addon's (`spmap:`, `spwho:`, `splang:`,
+    /// `spoff:`, `spsay:`, `splid:`).
     Mark(String),
 }
 
@@ -928,11 +1114,14 @@ fn resample(samples: &[f32], factor: f32) -> Vec<f32> {
 impl Engine_Impl {
     fn speak(&self, mut parts: Vec<Part>, site: &ISpTTSEngineSite) -> Result<()> {
         let mut voice = self.voice.lock().map_err(|_| E_FAIL)?.clone().ok_or(E_FAIL)?;
-        if let Some(speaker) = take_speaker(&mut parts, voice.model.speakers) {
+        if let Some(speaker) = take_speaker(&mut parts, voice.speakers) {
             voice.speaker = speaker;
         }
-        // The addon's group map: kept, not said.
+        // The voice the line was sent to, for one it goes to instead that turns out not to load.
+        let sent = voice.clone();
+        // The addon's group map: kept, not said. (Its voice is the player's own: loaded ahead by it.)
         if parts.iter().any(|part| matches!(part, Part::Mark(mark) if take_group(mark))) {
+            load_model(&voice.model_dir, &voice.data_dir);
             return Ok(());
         }
         // A line whose sender the game hid from the addon: in that member's voice.
@@ -946,16 +1135,16 @@ impl Engine_Impl {
                 Some(member) => {
                     if !member.voice.eq_ignore_ascii_case(&voice.name) {
                         let routed = voice_dirs(&member.voice).and_then(|(model_dir, data_dir)| {
-                            let model = load_model(&model_dir, &data_dir)?;
-                            Some(Voice { model, model_dir, data_dir, speaker: 0, name: member.voice.clone() })
+                            let (sample_rate, speakers) = model_facts(&model_dir, &data_dir)?;
+                            Some(Voice { sample_rate, speakers, model_dir, data_dir, speaker: 0, name: member.voice.clone() })
                         });
                         // SAPI was told the sent voice's sample rate (GetOutputFormat): a model of
                         // another rate would play too fast or too slow. (All are 22050 Hz today.)
-                        if let Some(routed) = routed.filter(|r| r.model.sample_rate == voice.model.sample_rate) {
+                        if let Some(routed) = routed.filter(|r| r.sample_rate == voice.sample_rate) {
                             voice = routed;
                         }
                     }
-                    if (0..voice.model.speakers).contains(&member.speaker) {
+                    if (0..voice.speakers).contains(&member.speaker) {
                         voice.speaker = member.speaker;
                     }
                     for part in parts.iter_mut() {
@@ -972,6 +1161,46 @@ impl Engine_Impl {
                 }
             }
         }
+        // A Spanish line, to a voice with a Spanish voice installed: in that one. The addon may send
+        // the line as a language's voices say it (`spsay:<language>:`, its replacements in that
+        // language: said as it is), the line without linked names (`splid:`, the client's own
+        // language: what is judged), a language this line is in (`splang:<language>`, `en` for
+        // none but English) or never in (`spoff:<language>`, its setting off).
+        let mut model = None;
+        let forced = mark_text(&parts, "splang:").map(str::to_string);
+        let off = parts.iter().any(|part| matches!(part, Part::Mark(mark) if mark == "spoff:es"));
+        if forced.as_deref() != Some("en") && !off {
+            if let Some((dir, speaker)) = spanish_voice(&voice.model_dir, voice.speaker) {
+                let said: String = parts.iter().filter_map(|part| match part {
+                    Part::Say(run) => Some(run.text.as_str()),
+                    _ => None,
+                }).collect::<Vec<_>>().join(" ");
+                // Never the addon's Spanish wording: its Spanish replacements would tip the scale.
+                let judged = mark_text(&parts, "splid:").unwrap_or(&said);
+                let spanish = forced.as_deref() == Some("es") || lang::is_spanish(judged);
+                if log::enabled() {
+                    log::write(&format!("language: {} (Spanish {:.2}) for {judged:?}", if spanish { "es" } else { "en" },
+                        lang::spanish_chance(judged)));
+                }
+                if spanish {
+                    // SAPI was told the sent voice's sample rate: a model of another would play wrong.
+                    model = load_model(&dir, &voice.data_dir).filter(|m| m.sample_rate == voice.sample_rate);
+                    if model.is_some() {
+                        let alt = mark_text(&parts, "spsay:es:").map(str::to_string);
+                        parts = spanish_parts(parts, alt.as_deref());
+                        voice = Voice { model_dir: dir, speaker, name: format!("{} (Spanish)", voice.name), ..voice };
+                    }
+                }
+            }
+        }
+        // Any other line: its voice's model, loaded only now, else the one of the voice it was sent to.
+        let model = match model.or_else(|| load_model(&voice.model_dir, &voice.data_dir)) {
+            Some(model) => model,
+            None => {
+                voice = sent;
+                load_model(&voice.model_dir, &voice.data_dir).ok_or(E_FAIL)?
+            }
+        };
         let base_rate = unsafe { site.GetRate() }.unwrap_or(0);
         let base_volume = unsafe { site.GetVolume() }.unwrap_or(100) as f32 / 100.0;
         // A line heard, for the usage record; not the addon's warm-up lines, which it says at volume 0.
@@ -984,13 +1213,13 @@ impl Engine_Impl {
             }
             match part {
                 Part::Silence(ms) => {
-                    let count = (voice.model.sample_rate as u64 * ms as u64 / 1000) as usize;
+                    let count = (voice.sample_rate as u64 * ms as u64 / 1000) as usize;
                     if !write_samples(site, &vec![0i16; count]) {
                         return Ok(());
                     }
                 }
                 Part::Say(run) => {
-                    if !self.say(&voice, &run, base_rate, base_volume, site) {
+                    if !self.say(&voice, &model, &run, base_rate, base_volume, site) {
                         return Ok(());
                     }
                 }
@@ -1001,7 +1230,8 @@ impl Engine_Impl {
     }
 
     /// One run, sentence by sentence. False when it was stopped or SAPI took no more.
-    fn say(&self, voice: &Voice, run: &Run, base_rate: i32, base_volume: f32, site: &ISpTTSEngineSite) -> bool {
+    fn say(&self, voice: &Voice, model: &Model, run: &Run, base_rate: i32, base_volume: f32,
+           site: &ISpTTSEngineSite) -> bool {
         // SAPI's rate is -10 to 10, a third to three times as fast; its pitch is taken as
         // semitones, a few at most, by which the speech is shifted.
         let rate = (base_rate + run.rate).clamp(-10, 10) as f32;
@@ -1030,8 +1260,8 @@ impl Engine_Impl {
             true
         };
         let started = Instant::now();
-        let _turn = voice.model.busy.lock();
-        let audio = voice.model.tts.generate_with_config(&run.text, &config, Some(callback));
+        let _turn = model.busy.lock();
+        let audio = model.tts.generate_with_config(&run.text, &config, Some(callback));
         if audio.is_none() {
             log::write(&format!("{}: nothing made for {:?}", voice.name, run.text));
         } else if log::enabled() {
@@ -1042,7 +1272,7 @@ impl Engine_Impl {
     }
 
     fn sample_rate(&self) -> u32 {
-        self.voice.lock().ok().and_then(|v| v.as_ref().map(|v| v.model.sample_rate)).unwrap_or(DEFAULT_RATE)
+        self.voice.lock().ok().and_then(|v| v.as_ref().map(|v| v.sample_rate)).unwrap_or(DEFAULT_RATE)
     }
 }
 
@@ -1182,4 +1412,100 @@ pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const 
 #[unsafe(no_mangle)]
 pub extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A voices folder as the setup lays it out, from the packs here: models and Spanish twins.
+    fn voices(name: &str, folders: &[(&str, &str)]) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("spoken-voice-test-{name}"));
+        let _ = std::fs::remove_dir_all(&root);
+        let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist");
+        for (folder, from) in folders {
+            let into = root.join(folder);
+            std::fs::create_dir_all(&into).unwrap();
+            std::fs::copy(dist.join(from).join("voice.json"), into.join("voice.json")).unwrap();
+            std::fs::write(into.join("model.onnx"), b"").unwrap();  // only looked for
+        }
+        root
+    }
+
+    #[test]
+    fn spanish_voices_found() {
+        let root = voices("found", &[
+            ("orc_male", "voices-info/orc_male"), ("orc_male.es", "voices-info-es/orc_male"),
+            ("draenei_female", "voices-info/draenei_female"), ("human_female.es", "voices-info-es/human_female"),
+            ("leaders", "voices-info/leaders"), ("undead_female.es", "voices-info-es/undead_female"),
+            ("murloc", "voices-info/murloc"), ("worgen_male", "voices-info/worgen_male"),
+        ]);
+        let dir = |f: &str| root.join(f).to_string_lossy().into_owned();
+        // Its twin, the same speaker (Thrall is 4 in both).
+        assert_eq!(spanish_voice(&dir("orc_male"), 4), Some((dir("orc_male.es"), 4)));
+        // No twin: its stand-in's, the player as the player, anyone else one of its everyday voices.
+        assert_eq!(spanish_voice(&dir("draenei_female"), 0), Some((dir("human_female.es"), 0)));
+        let (to, speaker) = spanish_voice(&dir("draenei_female"), 3).unwrap();
+        let names = speakers_of(&to);
+        assert!(to == dir("human_female.es") && (names[speaker as usize] == "player" || names[speaker as usize].starts_with("spoken_")));
+        // Sylvanas by the undead woman; a leader whose stand-in is not installed, none.
+        let sylvanas = speakers_of(&dir("leaders")).iter().position(|s| s == "sylvanas").unwrap() as i32;
+        assert_eq!(spanish_voice(&dir("leaders"), sylvanas).map(|v| v.0), Some(dir("undead_female.es")));
+        assert_eq!(spanish_voice(&dir("leaders"), 0), None);
+        // Several stand-ins: the first one installed (a retail install has no Skyborne).
+        let retail = voices("retail", &[("bloodelf_male", "voices-info/bloodelf_male"), ("nightelf_male.es", "voices-info-es/nightelf_male")]);
+        let blood_elf = retail.join("bloodelf_male").to_string_lossy().into_owned();
+        assert_eq!(spanish_voice(&blood_elf, 0).map(|v| v.0), Some(retail.join("nightelf_male.es").to_string_lossy().into_owned()));
+        // The murlocs keep theirs; a race whose stand-in is not installed, none.
+        assert_eq!(spanish_voice(&dir("murloc"), 0), None);
+        assert_eq!(spanish_voice(&dir("worgen_male"), 0), None);
+    }
+
+    /// What voice.json says of a model is known without loading it (these hold an empty model.onnx).
+    #[test]
+    fn facts_without_loading() {
+        let root = voices("facts", &[("orc_male", "voices-info/orc_male"), ("orc_male.es", "voices-info-es/orc_male")]);
+        for folder in ["orc_male", "orc_male.es"] {
+            let dir = root.join(folder).to_string_lossy().into_owned();
+            assert_eq!(model_facts(&dir, ""), Some((22050, speakers_of(&dir).len() as i32)));
+        }
+        assert_eq!(model_facts(&root.join("none").to_string_lossy(), ""), None);
+    }
+
+    #[test]
+    fn spanish_parts_take_the_addons_wording() {
+        let run = |text: &str| Part::Say(Run { text: text.into(), rate: 0, pitch: 2, volume: 100 });
+        let parts = vec![Part::Mark("spsay:es:gg que tal".into()), run("good game"), run("what's up")];
+        let out = spanish_parts(parts, Some("gg que tal"));
+        let said: Vec<&str> = out.iter().filter_map(|p| match p { Part::Say(r) => Some(r.text.as_str()), _ => None }).collect();
+        assert_eq!(said, ["gg que tal"]);  // the addon's wording as it is: its replacements are done
+        let out = spanish_parts(vec![run("ok vamos")], Some(""));
+        assert!(matches!(&out[0], Part::Say(r) if r.text == "ok vamos"));  // the same in both: as it is
+        let out = spanish_parts(vec![run("xq no")], None);
+        assert!(matches!(&out[0], Part::Say(r) if r.text == "porque no" && r.pitch == 2));
+    }
+
+    /// A Spanish model of the pack here, loaded as the engine loads it, saying a line: written to
+    /// SPOKEN_VOICE_TEST_WAV (a WAV file) to hear it. Only when that is set and the pack is here.
+    #[test]
+    fn spanish_model_speaks() {
+        let Ok(wav) = std::env::var("SPOKEN_VOICE_TEST_WAV") else { return };
+        let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist");
+        let model_dir = dist.join("voices-es").join("orc_male");
+        let data_dir = dist.join("espeak-ng-data");
+        let model = create_model(&model_dir.to_string_lossy(), &data_dir.to_string_lossy(), false).expect("loads");
+        let line = lang::spanish_text("alguien q tanquee para minas? xq vamos ya, gg");
+        let config = GenerationConfig { speed: 1.0, sid: 4, ..Default::default() };
+        let audio = model.tts.generate_with_config(&line, &config, None::<fn(&[f32], f32) -> bool>).expect("speaks");
+        let samples = audio.samples();
+        assert!(samples.len() > model.sample_rate as usize, "under a second of speech");
+        let mut out = Vec::new();
+        let bytes = (samples.len() * 2) as u32;
+        out.extend(b"RIFF"); out.extend((36 + bytes).to_le_bytes()); out.extend(b"WAVEfmt ");
+        out.extend(16u32.to_le_bytes()); out.extend(1u16.to_le_bytes()); out.extend(1u16.to_le_bytes());
+        out.extend(model.sample_rate.to_le_bytes()); out.extend((model.sample_rate * 2).to_le_bytes());
+        out.extend(2u16.to_le_bytes()); out.extend(16u16.to_le_bytes()); out.extend(b"data"); out.extend(bytes.to_le_bytes());
+        for s in samples { out.extend(((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()); }
+        std::fs::write(&wav, out).unwrap();
+    }
 }
